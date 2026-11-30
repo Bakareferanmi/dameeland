@@ -2,6 +2,8 @@ import React,{createContext,useContext,useEffect,useRef,useState} from 'react'
 import {Animated,Image,Linking,Platform,Pressable,Text,TextInput,View,type TextInputProps,type ViewStyle} from 'react-native'
 import {danger,lime,teacherGold,themes,type Person} from './index'
 import {art} from './art'
+import {xmasHat} from './xmasArt'
+import {isChristmas} from './season'
 import {glyphs,type Glyph,type IconRendererProps} from './icons'
 
 export type {Glyph,IconRendererProps} from './icons'
@@ -148,12 +150,17 @@ export function PersonName({person}:{person:Person}){
 export function Logo({variant='brand',size=40}:{variant?:'brand'|'inverse';size?:number}){
   const {theme}=useDesign()
   const uri=variant==='inverse'||theme===themes.dark?art.limeLogo:art.purpleLogo
-  return <Image
+  const mark=<Image
     accessibilityLabel="dameen"
     source={{uri}}
     resizeMode="contain"
     style={{width:size,height:size,flexShrink:0}}
   />
+  if(!isChristmas())return mark
+  return <View style={{width:size,height:size,flexShrink:0}}>
+    {mark}
+    <Image accessible={false} source={{uri:xmasHat}} resizeMode="contain" style={{position:'absolute',left:0,top:0,width:size,height:size}}/>
+  </View>
 }
 
 export function Icon({name,color,size=22,strong=false}:{name:Glyph;color?:string;size?:number;strong?:boolean}){
