@@ -650,6 +650,10 @@ export default function App(props:Props){
   const initialChatScroll=useRef(true)
   // Our own animated scroll-to-end fires scroll events part-way down; those must not count as the person scrolling up.
   const autoScrollUntil=useRef(0)
+  // Shown when the person has scrolled up from the newest message; counts what arrived while they were away.
+  const [awayFromEnd,setAwayFromEnd]=useState(false)
+  const [missedMessages,setMissedMessages]=useState(0)
+  const seenMessageCount=useRef(0)
   const replyTimers=useRef<ReturnType<typeof setTimeout>[]>([])
   const demoSession=useRef(0)
   const [retry,setRetry]=useState(0)
@@ -2059,6 +2063,13 @@ export default function App(props:Props){
     {demo&&inboxTab==='Chats'&&<Card>{section('Active now')}<View style={row}>{[people[0],people[1],people[2]].map(person=><Pressable key={person.id} accessibilityRole="button" accessibilityLabel={'Message '+person.name} onPress={()=>void messagePerson(person)}><Avatar person={person} ring size={42}/></Pressable>)}</View></Card>}
     {feedError&&!rooms.length?failure:roomsLoading&&!rooms.length?<Loading/>:roomList.length?<>{roomList.map(r=><Motion key={r.id} reduced={reduced} distance={4}><Pressable accessibilityRole="button" accessibilityLabel={'Open conversation with '+displayHandle(r.person)+(r.unreadCount?`, ${r.unreadCount} unread messages`:'')} onPress={()=>openRoom(r)}><Card style={{...row,minHeight:78}}><Avatar person={r.person} size={50}/><View style={{flex:1,minWidth:0,gap:3}}><View style={spread}><PersonName person={r.person}/><View style={{...row,gap:7}}>{r.lastActivityAt&&<Copy color={r.unreadCount?theme.purple:theme.muted} size={11} weight={r.unreadCount?800:500}>{shortTime(r.lastActivityAt)}</Copy>}{Boolean(r.unreadCount)&&<View style={{minWidth:22,height:22,paddingHorizontal:6,borderRadius:11,alignItems:'center',justifyContent:'center',backgroundColor:'#E64661'}}><Copy color="#FFFFFF" size={10} weight={800}>{r.unreadCount!>99?'99+':r.unreadCount}</Copy></View>}</View></View><Copy color={r.unreadCount?theme.text:theme.muted} size={12} weight={r.unreadCount?800:500}>{chats[r.id]?.at(-1)?.body??r.lastActivity??'Open conversation'}</Copy>{r.streak&&<View style={{...row,gap:5}}><Copy size={12}>🔥</Copy><Copy size={11} weight={800} color={theme.purple}>{r.streak.status==='pending'?'Streak pending':r.streak.count+' day streak'} · {streakRemaining(r.streak.expiresAt)}</Copy></View>}</View></Card></Pressable></Motion>)}{roomsNextCursor&&(inboxTab==='Chats'||inboxTab==='Groups')&&<Button label={roomsLoadingMore?'Loading conversations…':inboxTab==='Groups'?'Load more groups':'Load more conversations'} variant="secondary" disabled={roomsLoadingMore} onPress={()=>void loadMoreRooms()}/>}</>:roomsNextCursor&&(inboxTab==='Chats'||inboxTab==='Groups')?<Button label={roomsLoadingMore?'Loading conversations…':inboxTab==='Groups'?'Load more groups':'Load more conversations'} variant="secondary" disabled={roomsLoadingMore} onPress={()=>void loadMoreRooms()}/>:<Empty title={inboxTab==='Chats'?'No messages yet':inboxTab==='Groups'?'No groups yet':'No message requests'} detail={inboxTab==='Chats'?'Find a classmate and start a chat.':inboxTab==='Groups'?'Use the New group button above to create your first group.':'New requests will appear here.'} action={inboxTab==='Chats'?'Find people':undefined} onPress={()=>open('Explore')}/>}
   </>
+  const roomMessageCount=room?chats[room.id]?.length??0:0
+  useEffect(()=>{
+    const added=roomMessageCount-seenMessageCount.current
+    seenMessageCount.current=roomMessageCount
+    if(added>0&&page==='Chat'&&!stickToChatEnd.current&&!initialChatScroll.current)setMissedMessages(count=>count+added)
+  },[roomMessageCount,page])
+  useEffect(()=>{setAwayFromEnd(false);setMissedMessages(0);seenMessageCount.current=roomMessageCount},[room?.id])
   const typingList=room?Object.entries(peerTyping):[]
   const typingState:'typing'|'recording'|null=typingList.some(([,state])=>state==='recording')?'recording':typingList.length?'typing':null
   const typingNames=room?.person.group?[...new Set(typingList.map(([id])=>{const author=(chats[room.id]??[]).find(note=>note.author.id===id)?.author;return author?displayHandle(author):'Someone'}))]:[]
@@ -2358,7 +2369,12 @@ export default function App(props:Props){
                 pageScroll.current=Math.max(0,contentOffset.y)
                 if(tabs.some(([tab])=>tab===page))scrollOffsets.current[page]=pageScroll.current
               }
-              if(page==='Chat'&&!initialChatScroll.current&&Date.now()>autoScrollUntil.current)stickToChatEnd.current=contentSize.height-layoutMeasurement.height-contentOffset.y<80
+              if(page==='Chat'&&!initialChatScroll.current&&Date.now()>autoScrollUntil.current){
+                const nearEnd=contentSize.height-layoutMeasurement.height-contentOffset.y<80
+                stickToChatEnd.current=nearEnd
+                setAwayFromEnd(contentSize.height-layoutMeasurement.height-contentOffset.y>160)
+                if(nearEnd)setMissedMessages(0)
+              }
             }} onContentSizeChange={()=>{
               if(page==='Chat'&&stickToChatEnd.current){
                 autoScrollUntil.current=Date.now()+700
@@ -2368,6 +2384,13 @@ export default function App(props:Props){
             }}
             contentContainerStyle={{padding:desktop?20:13,gap:page==='Chat'?9:16,width:'100%',maxWidth:page==='Chat'?desktop?900:undefined:640,alignSelf:'center'}}>
             <Motion key={page==='Chat'?'chat:'+room?.id:page} reduced={reduced} distance={page==='Chat'?5:8} style={stack}>{content[page]??<Suspense fallback={<LoadingScreen compact/>}><FeatureScreen key={page} page={page as ExtraPage} open={open} demo={demo} user={user} startQuiz={startQuiz} completed={completedLessons.length>0} wish={()=>selectOverlay({kind:'wish'})} wishes={wishes} incomingCall={()=>selectOverlay({kind:'call',video:false,person:people[0],ringing:true,incoming:true})}/></Suspense>}</Motion></ScrollView>
+          {page==='Chat'&&awayFromEnd&&<View pointerEvents="box-none" style={{height:0,zIndex:5,alignItems:'center'}}>
+            <Pressable accessibilityRole="button" accessibilityLabel={missedMessages?missedMessages+' new messages, jump to latest':'Jump to latest message'} onPress={()=>{stickToChatEnd.current=true;setMissedMessages(0);setAwayFromEnd(false);autoScrollUntil.current=Date.now()+700;scroll.current?.scrollToEnd({animated:!reduced})}}
+              style={{position:'absolute',bottom:12,flexDirection:'row',alignItems:'center',gap:6,minHeight:40,paddingHorizontal:missedMessages?15:11,borderRadius:20,backgroundColor:theme.purple,shadowColor:'#000',shadowOpacity:.22,shadowRadius:8,shadowOffset:{width:0,height:3},elevation:5}}>
+              {missedMessages>0&&<Copy color="#fff" weight={800} size={13}>{missedMessages>9?'9+':missedMessages} new</Copy>}
+              <View style={{transform:[{rotate:'90deg'}]}}><Icon name="arrow" size={17} color="#fff" strong/></View>
+            </Pressable>
+          </View>}
           {page==='Chat'&&<KeyboardAvoidingView behavior="padding" style={{paddingBottom:keyboardInset}}>
             {chatTools&&<View style={{...row,flexWrap:'wrap',paddingHorizontal:12,paddingTop:9,backgroundColor:theme.card}}>
               <Button label="Gallery" leading="image" variant="secondary" onPress={()=>void pickChatMedia('gallery',false)}/>
