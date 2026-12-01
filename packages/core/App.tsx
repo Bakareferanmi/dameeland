@@ -648,6 +648,8 @@ export default function App(props:Props){
   const pendingOffset=useRef<{page:Page;y:number}|null>(null)
   const stickToChatEnd=useRef(true)
   const initialChatScroll=useRef(true)
+  // Our own animated scroll-to-end fires scroll events part-way down; those must not count as the person scrolling up.
+  const autoScrollUntil=useRef(0)
   const replyTimers=useRef<ReturnType<typeof setTimeout>[]>([])
   const demoSession=useRef(0)
   const [retry,setRetry]=useState(0)
@@ -2356,9 +2358,10 @@ export default function App(props:Props){
                 pageScroll.current=Math.max(0,contentOffset.y)
                 if(tabs.some(([tab])=>tab===page))scrollOffsets.current[page]=pageScroll.current
               }
-              if(page==='Chat'&&!initialChatScroll.current)stickToChatEnd.current=contentSize.height-layoutMeasurement.height-contentOffset.y<80
+              if(page==='Chat'&&!initialChatScroll.current&&Date.now()>autoScrollUntil.current)stickToChatEnd.current=contentSize.height-layoutMeasurement.height-contentOffset.y<80
             }} onContentSizeChange={()=>{
               if(page==='Chat'&&stickToChatEnd.current){
+                autoScrollUntil.current=Date.now()+700
                 scroll.current?.scrollToEnd({animated:!initialChatScroll.current&&!reduced})
                 if(room&&(chats[room.id]?.length??0)>0)initialChatScroll.current=false
               }else restorePageScroll()
