@@ -10,7 +10,7 @@ if(isChristmas()){
     link.rel=rel
     link.type='image/png'
     link.sizes='192x192'
-    link.href='/icon-192-xmas.png'
+    link.href='/icon-192-xmas.png?v=xmas26'
     document.head.appendChild(link)
   }
 }
