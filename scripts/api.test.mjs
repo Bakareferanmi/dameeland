@@ -197,7 +197,8 @@ test('chat WebSockets allow both production sites and native clients',async()=>{
   const room=await request('/rooms',{token:ada.token,method:'POST',body:{target:tobi.user.id}})
   const path='/rooms/'+room.id+'/socket'
   await assert.rejects(openSocket(path,tobi.token,'https://untrusted.example'),/handshake failed/)
-  for(const origin of ['https://dameen.app','https://dameeland.pages.dev',undefined]){
+  // Phone apps send the API's own address as their Origin.
+  for(const origin of ['https://dameen.app','https://dameeland.pages.dev',undefined,base]){
     const socket=await openSocket(path,tobi.token,origin)
     socket.close()
   }

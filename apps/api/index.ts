@@ -1861,7 +1861,8 @@ app.get('/api/rooms/:id/socket',async c=>{
   if(!await member(c.env.DB,room,user)) return c.json({error:'Conversation unavailable.'},404)
   if(c.req.header('Upgrade')?.toLowerCase()!=='websocket') return c.json({error:'This only works inside the app. Open dameen and try again.'},426)
   const origin=c.req.header('Origin')
-  if(origin&&!allowedOrigins(c.env).includes(origin)) return c.json({error:'That request couldn’t be completed. Refresh the page and try again.'},403)
+  // Phone apps (React Native) fill in the Origin header with the API's own address, so that address is allowed along with the websites. Entry still needs a one-time ticket.
+  if(origin&&origin!==new URL(c.req.url).origin&&!allowedOrigins(c.env).includes(origin)) return c.json({error:'That request couldn’t be completed. Refresh the page and try again.'},403)
   await touchPresence(c.env.DB,user,true)
   return c.env.ROOMS.getByName(room).fetch('https://room.internal/socket',{headers:{Upgrade:'websocket','X-Room-User':user}})
 })
