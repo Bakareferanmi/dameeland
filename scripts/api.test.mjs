@@ -229,6 +229,13 @@ test('typing hints reach the other person in the room, never echo back, and igno
   heard=oneMessage(listener)
   sender.send(JSON.stringify({type:'typing',state:'idle'}))
   assert.deepEqual(await heard,{type:'typing',user:ada.user.id,state:'idle'})
+  // Switching straight from typing to recording is not held back either.
+  heard=oneMessage(listener)
+  sender.send(JSON.stringify({type:'typing',state:'typing'}))
+  assert.deepEqual(await heard,{type:'typing',user:ada.user.id,state:'typing'})
+  heard=oneMessage(listener)
+  sender.send(JSON.stringify({type:'typing',state:'recording'}))
+  assert.deepEqual(await heard,{type:'typing',user:ada.user.id,state:'recording'})
   assert.deepEqual(echoes,[])
   sender.close()
   listener.close()

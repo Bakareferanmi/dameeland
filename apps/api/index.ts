@@ -1960,8 +1960,8 @@ app.onError((error,c)=>{
   return c.json({error:'Something went wrong on our side. Please try again in a moment.'},500)
 })
 export class ChatRoom extends DurableObject<Env>{
-  // When each socket last sent a typing hint, so a client that floods them is ignored. It resets if the room sleeps, which is harmless.
-  private lastTyping=new WeakMap<WebSocket,number>()
+  // What each socket last sent as a typing hint, so a client that repeats one state in a flood is ignored. It resets if the room sleeps, which is harmless.
+  private lastTyping=new WeakMap<WebSocket,{state:string;at:number}>()
   private async setPresence(user:string,online:boolean){await touchPresence(this.env.DB,user,online)}
   async fetch(request:Request){
     if(new URL(request.url).pathname==='/notify'&&request.method==='POST'){
@@ -1986,8 +1986,10 @@ export class ChatRoom extends DurableObject<Env>{
       const state=envelope.state
       if(state!=='typing'&&state!=='recording'&&state!=='idle')return
       const now=Date.now()
-      if(state!=='idle'&&now-(this.lastTyping.get(sender)??0)<1000)return
-      this.lastTyping.set(sender,now)
+      // Only a repeat of the same state is held back, so going from typing to recording (or to idle) is never delayed.
+      const previous=this.lastTyping.get(sender)
+      if(state!=='idle'&&previous&&previous.state===state&&now-previous.at<1000)return
+      this.lastTyping.set(sender,{state,at:now})
       const payload=JSON.stringify({type:'typing',user,state})
       for(const peer of this.ctx.getWebSockets()){
         if(peer===sender||peer.readyState!==WebSocket.OPEN||this.ctx.getTags(peer).includes(user))continue
