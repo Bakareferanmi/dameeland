@@ -212,6 +212,27 @@ test('chat WebSockets allow both production sites and native clients',async()=>{
   await request(path+'-ticket',{token:outsider.token,method:'POST',status:404})
   await request(path+'-ticket',{method:'POST',status:401})
 })
+test('typing hints reach the other person in the room, never echo back, and ignore unknown states',async()=>{
+  const ada=await create('Ada Typist')
+  const tobi=await create('Tobi Typist')
+  const room=await request('/rooms',{token:ada.token,method:'POST',body:{target:tobi.user.id}})
+  const path='/rooms/'+room.id+'/socket'
+  const sender=await openSocket(path,ada.token)
+  const listener=await openSocket(path,tobi.token)
+  const echoes=[]
+  sender.addEventListener('message',event=>echoes.push(event.data))
+  let heard=oneMessage(listener)
+  sender.send(JSON.stringify({type:'typing',state:'shouting'}))
+  sender.send(JSON.stringify({type:'typing',state:'typing'}))
+  assert.deepEqual(await heard,{type:'typing',user:ada.user.id,state:'typing'})
+  // Stopping is never held back, even right after the previous hint.
+  heard=oneMessage(listener)
+  sender.send(JSON.stringify({type:'typing',state:'idle'}))
+  assert.deepEqual(await heard,{type:'typing',user:ada.user.id,state:'idle'})
+  assert.deepEqual(echoes,[])
+  sender.close()
+  listener.close()
+})
 test('message read receipts and call invitations work outside an open chat',async()=>{
   const caller=await create('Call Sender')
   const callee=await create('Call Receiver')

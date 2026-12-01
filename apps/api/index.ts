@@ -1960,6 +1960,8 @@ app.onError((error,c)=>{
   return c.json({error:'Something went wrong on our side. Please try again in a moment.'},500)
 })
 export class ChatRoom extends DurableObject<Env>{
+  // When each socket last sent a typing hint, so a client that floods them is ignored. It resets if the room sleeps, which is harmless.
+  private lastTyping=new WeakMap<WebSocket,number>()
   private async setPresence(user:string,online:boolean){await touchPresence(this.env.DB,user,online)}
   async fetch(request:Request){
     if(new URL(request.url).pathname==='/notify'&&request.method==='POST'){
@@ -1977,9 +1979,23 @@ export class ChatRoom extends DurableObject<Env>{
     if(typeof message!=='string'||message.length>40000)return
     const [user]=this.ctx.getTags(sender)
     if(!user)return
-    void this.setPresence(user,true)
     let envelope
     try{envelope=JSON.parse(message)}catch{return}
+    if(envelope?.type==='typing'){
+      // Typing and recording hints go to the other people in the room only. They are not saved, and they skip the presence write that every other message makes.
+      const state=envelope.state
+      if(state!=='typing'&&state!=='recording'&&state!=='idle')return
+      const now=Date.now()
+      if(state!=='idle'&&now-(this.lastTyping.get(sender)??0)<1000)return
+      this.lastTyping.set(sender,now)
+      const payload=JSON.stringify({type:'typing',user,state})
+      for(const peer of this.ctx.getWebSockets()){
+        if(peer===sender||peer.readyState!==WebSocket.OPEN||this.ctx.getTags(peer).includes(user))continue
+        try{peer.send(payload)}catch{/* A peer can disconnect during delivery. */}
+      }
+      return
+    }
+    void this.setPresence(user,true)
     if(envelope?.type==='presence')return
     if(envelope?.type!=='call')return
     const signal=readCallSignal(envelope.signal)

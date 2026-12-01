@@ -8,6 +8,7 @@ import {api,friendlyMessage,vapidBytes,ApiError,birthdayToday,validBirthDate,sto
 import {Avatar,Button,Card,Copy,Design,displayHandle,Field,Icon,IconButton,IconTile,LinkedText,Logo,PersonName,ScreenLinks,Segmented,VerifiedBadge,row,spread,stack,useDesign,type Glyph,type IconRendererProps} from './ui'
 import type {ExtraPage} from './FeatureScreens'
 import {LoadingScreen} from './LoadingScreen'
+import {RecordingStrip,TypingBubble} from './ChatIndicators'
 import {GoogleButton} from './GoogleButton'
 import AccountRecovery from './AccountRecovery'
 import {useBrowserModalBack} from './useBrowserModalBack'
@@ -564,6 +565,38 @@ export default function App(props:Props){
   const setMessage=(value:string)=>{messageDraft.current=value;composerSet.current(value);setHasMessage(!!value.trim())}
   const [chatMedia,setChatMedia]=useState<Media|null>(null),[chatViewOnce,setChatViewOnce]=useState(false),[chatTools,setChatTools]=useState(false)
   const [voiceRecording,setVoiceRecording]=useState(false)
+  // Who is typing or recording in the open chat, by user id. Each entry clears itself after 6s of silence or when their message arrives.
+  const [peerTyping,setPeerTyping]=useState<Record<string,'typing'|'recording'>>({})
+  const chatSocket=useRef<WebSocket|undefined>(undefined),peerTypingTimers=useRef<Record<string,ReturnType<typeof setTimeout>>>({})
+  const typingSent=useRef<{state:'typing'|'recording'|'idle';at:number}>({state:'idle',at:0}),typingIdle=useRef<ReturnType<typeof setTimeout>|undefined>(undefined)
+  const hearTyping=(id:string,state:unknown)=>{
+    clearTimeout(peerTypingTimers.current[id])
+    const clear=()=>setPeerTyping(previous=>{if(!(id in previous))return previous;const {[id]:_gone,...rest}=previous;return rest})
+    if(state!=='typing'&&state!=='recording'){clear();return}
+    setPeerTyping(previous=>previous[id]===state?previous:{...previous,[id]:state})
+    peerTypingTimers.current[id]=setTimeout(clear,6000)
+  }
+  // Tells the other person what this one is doing. Repeats of the same state go out at most every 2.5s, which keeps their 6s timer alive while it continues.
+  const sendTyping=(state:'typing'|'recording'|'idle')=>{
+    const last=typingSent.current,now=Date.now()
+    if(state===last.state&&(state==='idle'||now-last.at<2500))return
+    typingSent.current={state,at:now}
+    const socket=chatSocket.current
+    if(socket?.readyState===WebSocket.OPEN)socket.send(JSON.stringify({type:'typing',state}))
+  }
+  const noteTyping=(value:string)=>{
+    clearTimeout(typingIdle.current)
+    if(!value.trim()){sendTyping('idle');return}
+    sendTyping('typing')
+    typingIdle.current=setTimeout(()=>sendTyping('idle'),4000)
+  }
+  useEffect(()=>{
+    if(!voiceRecording)return
+    sendTyping('recording')
+    const repeat=setInterval(()=>sendTyping('recording'),3000)
+    return ()=>{clearInterval(repeat);sendTyping('idle')}
+  },[voiceRecording])
+  useEffect(()=>{if(!hasMessage){clearTimeout(typingIdle.current);if(!voiceRecording)sendTyping('idle')}},[hasMessage])
   const [openedOnce,setOpenedOnce]=useState<{kind:'image'|'video';url:string;id:string;room:string}|null>(null)
   const [streak,setStreak]=useState<ChatStreak|null>(null)
   const [replyTarget,setReplyTarget]=useState<Note|null>(null)
@@ -917,12 +950,17 @@ export default function App(props:Props){
       if(!active)return
       const next=new WebSocket(url,['dameeland','ticket.'+ticket])
       socket=next
+      chatSocket.current=next
       next.onclose=()=>{if(socket===next)retry()}
-      next.onopen=()=>{attempts=0;if(active)void refresh()}
+      next.onopen=()=>{attempts=0;typingSent.current={state:'idle',at:0};if(active)void refresh()}
       next.onmessage=event=>{
       if(!active)return
       let data
       try{data=JSON.parse(String(event.data))}catch{return}
+      if(data?.type==='typing'){
+        if(typeof data.user==='string'&&data.user!==user.id)hearTyping(data.user,data.state)
+        return
+      }
       if(data?.type==='call'){
         const signal=readCallSignal(data.signal)
         if(signal)void receiveCall.current(signal)
@@ -950,6 +988,7 @@ export default function App(props:Props){
       const item:Note=incoming.viewOnce&&incoming.author.id!==user.id&&!incoming.viewOnce.opened?{...incoming,viewOnce:{...incoming.viewOnce,canOpen:true}}:incoming
       setChats(previous=>({...previous,[roomId]:[...(previous[roomId]??[]).filter(m=>m.id!==item.id&&!(m.id.startsWith('pending-')&&item.author.id===user.id&&m.body===item.body.trim())),item]}))
       if(item.author.id!==user.id){
+        hearTyping(item.author.id,'idle')
         if(foreground())void markRoomRead(roomId)
         if(!foreground())void props.notifyDevice?.(item.author.name,'New message: '+item.body)
       }
@@ -962,7 +1001,7 @@ export default function App(props:Props){
     const resumed=AppState.addEventListener('change',state=>{if(state==='active')void refresh()})
     const visible=()=>{if(foreground())void refresh()}
     if(Platform.OS==='web')document.addEventListener('visibilitychange',visible)
-    return ()=>{active=false;clearInterval(poll);clearInterval(heartbeat);resumed.remove();if(Platform.OS==='web')document.removeEventListener('visibilitychange',visible);if(retryTimer)clearTimeout(retryTimer);socket?.close()}
+    return ()=>{active=false;clearInterval(poll);clearInterval(heartbeat);resumed.remove();if(Platform.OS==='web')document.removeEventListener('visibilitychange',visible);if(retryTimer)clearTimeout(retryTimer);if(socket?.readyState===WebSocket.OPEN&&typingSent.current.state!=='idle')socket.send(JSON.stringify({type:'typing',state:'idle'}));typingSent.current={state:'idle',at:0};if(chatSocket.current===socket)chatSocket.current=undefined;Object.values(peerTypingTimers.current).forEach(clearTimeout);peerTypingTimers.current={};setPeerTyping({});socket?.close()}
   },[base,demo,token,page,roomId])
   useEffect(()=>{
     if(demo||!token||page!=='Chat'||!roomId||room?.person.group){setStreak(null);return}
@@ -1783,7 +1822,7 @@ export default function App(props:Props){
   async function toggleVoiceNote(){
     if(!props.voiceRecorder||busy)return
     try{
-      if(!voiceRecording){await props.voiceRecorder.start();setVoiceRecording(true);notify('Recording voice note… tap the microphone again to stop.')}
+      if(!voiceRecording){await props.voiceRecorder.start();setVoiceRecording(true)}
       else{const media=await props.voiceRecorder.stop();setVoiceRecording(false);if(media){setChatMedia(media);setChatViewOnce(false);setChatTools(false)}}
     }catch(reason){setVoiceRecording(false);fail(reason)}
   }
@@ -2018,6 +2057,10 @@ export default function App(props:Props){
     {demo&&inboxTab==='Chats'&&<Card>{section('Active now')}<View style={row}>{[people[0],people[1],people[2]].map(person=><Pressable key={person.id} accessibilityRole="button" accessibilityLabel={'Message '+person.name} onPress={()=>void messagePerson(person)}><Avatar person={person} ring size={42}/></Pressable>)}</View></Card>}
     {feedError&&!rooms.length?failure:roomsLoading&&!rooms.length?<Loading/>:roomList.length?<>{roomList.map(r=><Motion key={r.id} reduced={reduced} distance={4}><Pressable accessibilityRole="button" accessibilityLabel={'Open conversation with '+displayHandle(r.person)+(r.unreadCount?`, ${r.unreadCount} unread messages`:'')} onPress={()=>openRoom(r)}><Card style={{...row,minHeight:78}}><Avatar person={r.person} size={50}/><View style={{flex:1,minWidth:0,gap:3}}><View style={spread}><PersonName person={r.person}/><View style={{...row,gap:7}}>{r.lastActivityAt&&<Copy color={r.unreadCount?theme.purple:theme.muted} size={11} weight={r.unreadCount?800:500}>{shortTime(r.lastActivityAt)}</Copy>}{Boolean(r.unreadCount)&&<View style={{minWidth:22,height:22,paddingHorizontal:6,borderRadius:11,alignItems:'center',justifyContent:'center',backgroundColor:'#E64661'}}><Copy color="#FFFFFF" size={10} weight={800}>{r.unreadCount!>99?'99+':r.unreadCount}</Copy></View>}</View></View><Copy color={r.unreadCount?theme.text:theme.muted} size={12} weight={r.unreadCount?800:500}>{chats[r.id]?.at(-1)?.body??r.lastActivity??'Open conversation'}</Copy>{r.streak&&<View style={{...row,gap:5}}><Copy size={12}>🔥</Copy><Copy size={11} weight={800} color={theme.purple}>{r.streak.status==='pending'?'Streak pending':r.streak.count+' day streak'} · {streakRemaining(r.streak.expiresAt)}</Copy></View>}</View></Card></Pressable></Motion>)}{roomsNextCursor&&(inboxTab==='Chats'||inboxTab==='Groups')&&<Button label={roomsLoadingMore?'Loading conversations…':inboxTab==='Groups'?'Load more groups':'Load more conversations'} variant="secondary" disabled={roomsLoadingMore} onPress={()=>void loadMoreRooms()}/>}</>:roomsNextCursor&&(inboxTab==='Chats'||inboxTab==='Groups')?<Button label={roomsLoadingMore?'Loading conversations…':inboxTab==='Groups'?'Load more groups':'Load more conversations'} variant="secondary" disabled={roomsLoadingMore} onPress={()=>void loadMoreRooms()}/>:<Empty title={inboxTab==='Chats'?'No messages yet':inboxTab==='Groups'?'No groups yet':'No message requests'} detail={inboxTab==='Chats'?'Find a classmate and start a chat.':inboxTab==='Groups'?'Use the New group button above to create your first group.':'New requests will appear here.'} action={inboxTab==='Chats'?'Find people':undefined} onPress={()=>open('Explore')}/>}
   </>
+  const typingList=room?Object.entries(peerTyping):[]
+  const typingState:'typing'|'recording'|null=typingList.some(([,state])=>state==='recording')?'recording':typingList.length?'typing':null
+  const typingNames=room?.person.group?[...new Set(typingList.map(([id])=>{const author=(chats[room.id]??[]).find(note=>note.author.id===id)?.author;return author?displayHandle(author):'Someone'}))]:[]
+  const typingText=!typingState?'':(typingNames.length>2?'Several people are ':typingNames.length?typingNames.join(' and ')+(typingNames.length>1?' are ':' is '):'')+(typingState==='recording'?'recording a voice note…':'typing…')
   const lastOwnMessageId=room?[...(chats[room.id]??[])].reverse().find(note=>!note.call&&note.author.id===user.id)?.id:undefined
   const chat=room&&<>
     {!room.person.group&&!demo&&callMedia&&deviceNotifications!=='granted'&&props.requestNotifications&&<View style={{alignItems:'center'}}><Button label="Enable call alerts" variant="plain" onPress={()=>void enableDeviceNotifications()}/></View>}
@@ -2051,6 +2094,7 @@ export default function App(props:Props){
       <ReactionChips reactions={item.reactions} viewer={user.id} own={own} onToggle={emoji=>void reactToMessage(item,item.reactions?.some(entry=>entry.userId===user.id&&entry.emoji===emoji)?null:emoji)}/>
       </SwipeToReply>
     })())}
+    {typingState&&<TypingBubble state={typingState} label={typingText}/>}
     {!room.person.group&&verifiedBenefits&&!streak&&<Card style={{...row,backgroundColor:'#F4FFD7',borderColor:lime,borderWidth:2}}><View style={{width:46,height:46,borderRadius:23,backgroundColor:lime,alignItems:'center',justifyContent:'center'}}><Copy size={23}>🔥</Copy></View><View style={{flex:1,gap:3}}><Copy color="#25163F" size={17} weight={800}>Start a streak</Copy><Copy size={12} color="#5A4C70">Message each other daily and unlock milestones.</Copy></View><Button label="Start" variant="fun" disabled={busy} onPress={()=>void startStreak()}/></Card>}
     {!room.person.group&&streak&&<Card style={{...row,backgroundColor:theme.chip,borderColor:lime}}><Copy size={24}>🔥</Copy><View style={{flex:1,gap:3}}><Copy weight={800}>{streak.status==='pending'?(streak.startedBy&&streak.startedBy!==user.id?displayHandle(room.person)+' started a streak':'Streak invitation sent'):streak.count+' day streak'}</Copy><Copy size={12} color={theme.muted}>{streak.status==='pending'?(streak.startedBy&&streak.startedBy!==user.id?'Reply within 24 hours to start it · ':'Waiting for '+displayHandle(room.person)+' to reply · '):streak.nextMilestone?streak.nextMilestone-streak.count+' days to the '+streak.nextMilestone+'-day milestone · ':''}{streakRemaining(streak.expiresAt)}</Copy></View></Card>}
     {!messageLoading&&!(chats[room.id]?.length)&&!feedError&&<Empty title="Say hello" detail="Messages are visible to both people in this conversation."/>}
@@ -2272,7 +2316,7 @@ export default function App(props:Props){
                 <IconButton name="back" label="Go back" onPress={goBack}/>
                 <Pressable accessibilityRole="button" accessibilityLabel={room.person.group?'Open group details':'Open '+displayHandle(room.person)+' profile'} onPress={()=>room.person.group?void openGroupSettings():showProfile(room.person)} style={{...row,flex:1,minWidth:0}}>
                   <Avatar person={room.person} size={39}/>
-                  <View style={{flex:1,minWidth:0}}><PersonName person={room.person}/><Copy color={theme.muted} size={11}>{demo?'Active now':presenceById[room.person.id]?.online?'Online':presenceById[room.person.id]?.lastSeen?'Last seen '+shortTime(presenceById[room.person.id]!.lastSeen!):'Away'}</Copy></View>
+                  <View style={{flex:1,minWidth:0}}><PersonName person={room.person}/>{typingText?<Copy color={theme.purple} weight={800} size={11}>{typingText}</Copy>:<Copy color={theme.muted} size={11}>{demo?'Active now':presenceById[room.person.id]?.online?'Online':presenceById[room.person.id]?.lastSeen?'Last seen '+shortTime(presenceById[room.person.id]!.lastSeen!):'Away'}</Copy>}</View>
                 </Pressable>
               </View>
               <View style={{...row,gap:0}}>
@@ -2334,7 +2378,7 @@ export default function App(props:Props){
             <View style={{...row,paddingHorizontal:12,paddingVertical:9,borderTopWidth:1,borderColor:theme.border,backgroundColor:theme.card}}>
               {props.pickMedia&&<IconButton name={chatTools?'close':'plus'} label={chatTools?'Close media tools':'Add media'} active={chatTools} onPress={()=>setChatTools(value=>!value)}/>}
               <View style={{flex:1,minWidth:0,borderRadius:23,backgroundColor:theme.chip,borderWidth:1,borderColor:theme.border}}>
-                <ChatInput draft={messageDraft} setter={composerSet} onChange={value=>{messageDraft.current=value;setHasMessage(!!value.trim())}}/>
+                {voiceRecording?<RecordingStrip/>:<ChatInput draft={messageDraft} setter={composerSet} onChange={value=>{messageDraft.current=value;setHasMessage(!!value.trim());noteTyping(value)}}/>}
               </View>
               {props.voiceRecorder&&<IconButton name={voiceRecording?'micOff':'mic'} label={voiceRecording?'Stop voice-note recording':'Record voice note'} active={voiceRecording} onPress={()=>void toggleVoiceNote()}/>}
               <View style={{opacity:busy||(!hasMessage&&!chatMedia)?.5:1}}><IconButton name="send" label="Send" solid onPress={()=>void send()}/></View>
