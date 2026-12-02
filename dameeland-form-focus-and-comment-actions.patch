@@ -1,0 +1,101 @@
+diff --git a/apps/web/interactions.css b/apps/web/interactions.css
+index 1a6f3b5..c825a7c 100644
+--- a/apps/web/interactions.css
++++ b/apps/web/interactions.css
+@@ -1,4 +1,12 @@
+ [role="button"]:focus-visible,[role="radio"]:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid #9B7BFF!important;outline-offset:2px}
++/* Fields are a rounded, bordered wrapper around a bare input. The input's own focus outline is a sharp rectangle drawn inside
++   that rounded shape, so the ring moves to the wrapper, where it follows the wrapper's border radius. Inputs that carry their
++   own border and radius (and so need no wrapper) keep the global outline above. Without :has() support nothing changes. */
++@supports selector(:has(*)){
++  [data-focus-ring] input:focus-visible,[data-focus-ring] textarea:focus-visible{outline:none!important}
++  [data-focus-ring]:has(input:focus-visible,textarea:focus-visible){outline:2px solid #9B7BFF;outline-offset:2px}
++}
+ /* The search field's icon and input share one focus border. */
+ input[data-testid="explore-search-input"]:focus-visible{outline:none!important}
++[data-focus-ring]:has(input[data-testid="explore-search-input"]:focus-visible){outline:none}
+ [data-testid="main-scroll"]{overscroll-behavior-y:contain;scrollbar-width:thin}
+diff --git a/packages/core/App.tsx b/packages/core/App.tsx
+index e0f5f78..501a38f 100644
+--- a/packages/core/App.tsx
++++ b/packages/core/App.tsx
+@@ -7,3 +7,3 @@ import {AccessibilityInfo,ActivityIndicator,Animated,AppState,BackHandler,Easing
+ import {api,friendlyMessage,vapidBytes,ApiError,birthdayToday,validBirthDate,storyLifetime,verifiedStoryLifetime,storyVideoLimit,verifiedStoryVideoLimit,verifiedStoryLimit,capitalizeName,normalizeUsername,usernameHint,validUsername,initialChats,initialComments,initialPosts,initials,lime,me,people,questions,slides,themes,type FollowListKind,type FollowPage,type FollowStats,type Note,type Person,type Post,type BirthdayEntry,type Role,type Story,type StoryGroup,type Theme} from './index'
+-import {Avatar,Button,Card,Copy,Design,displayHandle,Field,Icon,IconButton,IconTile,LinkedText,Logo,PersonName,ScreenLinks,Segmented,VerifiedBadge,row,spread,stack,useDesign,type Glyph,type IconRendererProps} from './ui'
++import {Avatar,Button,Card,Copy,Design,displayHandle,Field,focusRing,Icon,IconButton,IconTile,LinkedText,Logo,PersonName,ScreenLinks,Segmented,VerifiedBadge,row,spread,stack,useDesign,type Glyph,type IconRendererProps} from './ui'
+ import type {ExtraPage} from './FeatureScreens'
+@@ -2405,3 +2405,3 @@ export default function App(props:Props){
+               {props.pickMedia&&<IconButton name={chatTools?'close':'plus'} label={chatTools?'Close media tools':'Add media'} active={chatTools} onPress={()=>setChatTools(value=>!value)}/>}
+-              <View style={{flex:1,minWidth:0,borderRadius:23,backgroundColor:theme.chip,borderWidth:1,borderColor:theme.border}}>
++              <View {...focusRing} style={{flex:1,minWidth:0,borderRadius:23,backgroundColor:theme.chip,borderWidth:1,borderColor:theme.border}}>
+                 {voiceRecording?<RecordingStrip/>:<ChatInput draft={messageDraft} setter={composerSet} onChange={value=>{messageDraft.current=value;setHasMessage(!!value.trim());noteTyping(value)}}/>}
+diff --git a/packages/core/Comments.tsx b/packages/core/Comments.tsx
+index c2beee8..8c8b72a 100644
+--- a/packages/core/Comments.tsx
++++ b/packages/core/Comments.tsx
+@@ -4,3 +4,3 @@ import {commentGifs,commentStickers,type CommentAttachment,type Note,type Person
+ import {gifImages} from './commentGifs'
+-import {Avatar,Button,Copy,displayHandle,Field,Icon,IconButton,LinkedText,PersonName,row,spread,useDesign} from './ui'
++import {Avatar,Button,Copy,displayHandle,Field,Icon,IconButton,LinkedText,PersonName,row,spread,useDesign,type Glyph} from './ui'
+ import {MentionField} from './Social'
+@@ -26,2 +26,28 @@ function CommentMedia({attachment,renderGif:Gif}:{attachment:CommentAttachment;r
+ }
++const likeRed='#E64661'
++/** Compact comment action: Like pops when it turns on, both press down slightly. Motion is skipped under reduced motion. */
++function CommentAction({icon,label,text,count,active,pressed,disabled,onPress}:{icon:Glyph;label:string;text?:string;count?:number;active?:boolean;pressed?:boolean;disabled?:boolean;onPress:()=>void}){
++  const {theme,reduced}=useDesign()
++  const press=useRef(new Animated.Value(1)).current
++  const pop=useRef(new Animated.Value(1)).current
++  const wasActive=useRef(active)
++  const native=Platform.OS!=='web'
++  useEffect(()=>{
++    const turnedOn=!wasActive.current&&active
++    wasActive.current=active
++    if(!turnedOn||reduced)return
++    Animated.sequence([Animated.timing(pop,{toValue:1.3,duration:110,useNativeDriver:native,isInteraction:false}),Animated.spring(pop,{toValue:1,friction:5,tension:220,useNativeDriver:native,isInteraction:false})]).start()
++  },[active,reduced,pop,native])
++  const squeeze=(toValue:number)=>{if(!reduced&&!disabled)Animated.timing(press,{toValue,duration:toValue===1?150:90,useNativeDriver:native,isInteraction:false}).start()}
++  const color=active?likeRed:theme.muted
++  const aria=pressed===undefined?{}:{'aria-pressed':pressed}
++  return <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled} onPress={onPress} onPressIn={()=>squeeze(.94)} onPressOut={()=>squeeze(1)} hitSlop={{top:4,bottom:4}} {...aria}
++    style={({hovered,pressed:down}:{hovered?:boolean;pressed:boolean})=>({...row,gap:5,minHeight:36,paddingHorizontal:10,borderRadius:18,backgroundColor:down||hovered?theme.chip:'transparent',opacity:disabled?.5:1})}>
++    <Animated.View style={{...row,gap:5,transform:[{scale:press}]}}>
++      <Animated.View style={{transform:[{scale:pop}]}}><Icon name={icon} size={17} color={color} strong={active}/></Animated.View>
++      {text&&<Copy size={12} weight={700} color={active?theme.ink:theme.muted}>{text}</Copy>}
++      {count!==undefined&&<View style={{minWidth:10}}><Copy size={12} weight={700} color={active?theme.ink:theme.muted}>{count||''}</Copy></View>}
++    </Animated.View>
++  </Pressable>
++}
+ function CommentEntry({item,onProfile,onReply,onLike,highlighted,renderGif}:{item:Note;onProfile:(person:Person)=>void;onReply:(note:Note)=>void;onLike:(note:Note)=>void;highlighted:boolean;renderGif?:GifRenderer}){
+@@ -39,3 +65,6 @@ function CommentEntry({item,onProfile,onReply,onLike,highlighted,renderGif}:{ite
+       {item.attachment&&<CommentMedia attachment={item.attachment} renderGif={renderGif}/>}
+-      <View style={row}><Button label={item.liked?'Unlike comment':'Like comment'} variant="plain" disabled={item.pending} onPress={()=>onLike(item)}/>{!!item.likes&&<Copy size={12}>{item.likes}</Copy>}<Button label="Reply" variant="plain" disabled={item.pending} onPress={()=>onReply(item)}/></View>
++      <View style={{...row,gap:2,marginLeft:-10}}>
++        <CommentAction icon={item.liked?'heartOn':'heart'} label={item.liked?'Unlike comment':'Like comment'} count={item.likes??0} active={!!item.liked} pressed={!!item.liked} disabled={item.pending} onPress={()=>onLike(item)}/>
++        <CommentAction icon="cm" label="Comment" text="Comment" disabled={item.pending} onPress={()=>onReply(item)}/>
++      </View>
+     </View>
+diff --git a/packages/core/ui.tsx b/packages/core/ui.tsx
+index 2e838c8..6f36086 100644
+--- a/packages/core/ui.tsx
++++ b/packages/core/ui.tsx
+@@ -105,2 +105,5 @@ export function Card({children,style}:{children:React.ReactNode;style?:ViewStyle
+ 
++/** Web only: marks a rounded field wrapper so the focus ring follows its corners (see apps/web/interactions.css). Ignored on native. */
++export const focusRing:object={dataSet:{focusRing:'true'}}
++
+ export function Field({label,glyph,action,onAction,actionLabel,style,onFocus,onBlur,...props}:TextInputProps&{label:string;glyph?:Glyph;action?:Glyph;onAction?:()=>void;actionLabel?:string}){
+@@ -110,3 +113,3 @@ export function Field({label,glyph,action,onAction,actionLabel,style,onFocus,onB
+     <Copy size={13} weight={800}>{label}</Copy>
+-    <View style={{...row,gap:8,paddingLeft:glyph?13:0,borderRadius:13,borderWidth:1,borderColor:focused?theme.purple:theme.border,backgroundColor:theme.card}}>
++    <View {...focusRing} style={{...row,gap:8,paddingLeft:glyph?13:0,borderRadius:13,borderWidth:1,borderColor:focused?theme.purple:theme.border,backgroundColor:theme.card,opacity:props.editable===false?.6:1}}>
+       {glyph&&<Icon name={glyph} color={theme.muted} size={19}/>}
+diff --git a/scripts/browser-check.mjs b/scripts/browser-check.mjs
+index 8b7205c..b990d96 100644
+--- a/scripts/browser-check.mjs
++++ b/scripts/browser-check.mjs
+@@ -77,3 +77,3 @@ try{
+   await visible(button('Unlike comment'))
+-  await button('Reply').first().click()
++  await button('Comment',{exact:true}).first().click()
+   await visible(text('Replying to bello'))
