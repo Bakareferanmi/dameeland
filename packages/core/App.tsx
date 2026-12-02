@@ -283,8 +283,8 @@ function StoryRow({onStory,onCreate,onAdd,seen,own,others}:{onStory:(p:Person)=>
       {own&&onAdd&&<Pressable accessibilityRole="button" accessibilityLabel="Add another story" onPress={onAdd} style={{position:'absolute',right:7,top:29,width:23,height:23,borderRadius:12,backgroundColor:theme.purple,borderWidth:2,borderColor:theme.card,alignItems:'center',justifyContent:'center'}}><Icon name="plus" color="#fff" size={14}/></Pressable>}
       <Copy size={10} weight={800} center>Your story</Copy>
     </View>
-    {others.map(person=><Pressable key={person.id} accessibilityRole="button" accessibilityLabel={person.name+' story'} onPress={()=>onStory(person)} style={({pressed})=>({width:60,alignItems:'center',gap:7,transform:[{scale:pressed?.92:1}]})}>
-      <View style={{height:52,justifyContent:'center'}}><Avatar person={person} size={44} ring seen={seen.has(person.id)}/></View><Copy size={10} weight={700} center>{person.name.split(' ')[0]}</Copy>
+    {others.map(person=><Pressable key={person.id} accessibilityRole="button" accessibilityLabel={displayHandle(person)+' story'} onPress={()=>onStory(person)} style={({pressed})=>({width:60,alignItems:'center',gap:7,transform:[{scale:pressed?.92:1}]})}>
+      <View style={{height:52,justifyContent:'center'}}><Avatar person={person} size={44} ring seen={seen.has(person.id)}/></View><Copy size={10} weight={700} center>{displayHandle(person)}</Copy>
     </Pressable>)}
   </ScrollView>
 }
@@ -352,7 +352,7 @@ function PostCard({post,onReact,onOverlay,onProfile,onArticle,onQuote,onInvite,d
     {team.length?<View accessibilityLabel={'Shared post by '+authors.map(entry=>displayHandle(entry.person)).join(', ')} style={{...row,gap:10}}>
       <View style={{flexDirection:'row'}}>{authors.map((entry,index)=><Pressable key={entry.person.id} accessibilityRole="button" accessibilityLabel={'Open '+displayHandle(entry.person)+' profile'+(entry.status==='pending'?', invited':'')} onPress={()=>onProfile(entry.person)} style={{marginLeft:index?-10:0,zIndex:authors.length-index,borderRadius:20,borderWidth:2,borderColor:theme.card,opacity:entry.status==='pending'?.5:1}}><Avatar person={entry.person} size={32}/></Pressable>)}</View>
       <View style={{flex:1,minWidth:0}}>
-        <Text numberOfLines={1} style={[{color:theme.text,fontSize:14},font(800)]}>{authors.map((entry,index)=>(index===0?'':index===authors.length-1?' & ':', ')+firstName(entry.person.name)+(entry.status==='pending'?' (invited)':'')).join('')}</Text>
+        <Text numberOfLines={1} style={[{color:theme.text,fontSize:14},font(800)]}>{authors.map((entry,index)=>(index===0?'':index===authors.length-1?' & ':', ')+displayHandle(entry.person)+(entry.status==='pending'?' (invited)':'')).join('')}</Text>
         <Copy color={theme.muted} size={12}>{shortTime(post.time)}{post.editedAt?' · Edited':''}</Copy>
       </View>
     </View>:<Pressable accessibilityRole="button" accessibilityLabel={'Open '+displayHandle(post.author)+' profile'} onPress={()=>onProfile(post.author)} style={{...row,minHeight:44}}><Avatar person={post.author} size={40}/><View style={{flex:1}}><PersonName person={post.author}/><Copy color={theme.muted} size={12}>{shortTime(post.time)}{post.editedAt?' · Edited':''}</Copy>{team.length>0&&<Text numberOfLines={2} style={{color:theme.muted,fontSize:12,lineHeight:17}}>with {team.map((entry,index)=>(index?', ':'')+'@'+displayHandle(entry.person)+(entry.status==='pending'?' (invited)':'')).join('')}</Text>}</View></Pressable>}
@@ -996,7 +996,7 @@ export default function App(props:Props){
       if(item.author.id!==user.id){
         hearTyping(item.author.id,'idle')
         if(foreground())void markRoomRead(roomId)
-        if(!foreground())void props.notifyDevice?.(item.author.name,'New message: '+item.body)
+        if(!foreground())void props.notifyDevice?.(displayHandle(item.author),'New message: '+item.body)
       }
     }
     }
@@ -1521,7 +1521,7 @@ export default function App(props:Props){
   }
   async function wishBirthday(person:Person,message?:string){
     if(busy)return
-    const first=person.name.split(' ')[0]
+    const first=displayHandle(person)
     const body=message||'Happy birthday, '+first+'! 🎂🎉'
     if(demo){setWishedBirthdays(previous=>new Set(previous).add(person.id));setWishes(previous=>[...previous,body]);notify('Birthday wish sent to '+first+'.');return}
     setBusy(true)
@@ -2027,7 +2027,7 @@ export default function App(props:Props){
     {(demo||token)&&<View style={{paddingHorizontal:2}}><StoryRow onStory={person=>selectOverlay({kind:'story',person})} onCreate={()=>selectOverlay(hasOwnStory?{kind:'story',person:user}:{kind:'newStory'})} onAdd={canAddStory?()=>selectOverlay({kind:'newStory'}):undefined} seen={seenAuthors} own={hasOwnStory?user:null} others={demo?demoStories:activeStories.map(group=>group.author).filter(author=>author.id!==user.id)}/></View>}
     <Pressable accessibilityRole="button" accessibilityLabel={pressUnread?'Open the Press Club, '+pressUnread+' new '+(pressUnread===1?'article':'articles'):'Open the Press Club'} onPress={()=>open('Press')}><Card style={{...row}}><IconTile name="type"/><View style={{flex:1}}><Copy weight={800}>Press Club</Copy><Copy size={12} color={theme.muted}>{pressUnread?pressUnread+' new '+(pressUnread===1?'article':'articles')+' to read':'Articles written by students'}</Copy></View>{pressUnread>0?<View style={{minWidth:24,height:24,paddingHorizontal:7,borderRadius:12,alignItems:'center',justifyContent:'center',backgroundColor:'#E64661'}}><Copy color="#FFFFFF" size={12} weight={800}>{pressUnread>99?'99+':pressUnread}</Copy></View>:<Icon name="plus" color={theme.purple}/>}</Card></Pressable>
     {(ownBirthday||birthdayPeople.length>0)&&<Card>
-      {ownBirthday&&<View style={{gap:4}}><Copy size={19} weight={800}>Happy birthday, {user.name.split(' ')[0]}! 🎂</Copy><Copy color={theme.muted}>Have a great day. Friends can send you a wish today.</Copy></View>}
+      {ownBirthday&&<View style={{gap:4}}><Copy size={19} weight={800}>Happy birthday, {displayHandle(user)}! 🎂</Copy><Copy color={theme.muted}>Have a great day. Friends can send you a wish today.</Copy></View>}
       {birthdayPeople.length>0&&<>{section('Birthdays today')}{birthdayPeople.map(person=><View key={person.id} style={{...row,flexWrap:'wrap'}}>
         <Avatar person={person}/><View style={{flex:1,minWidth:120}}><PersonName person={person}/><Copy size={12} color={theme.muted}>{person.detail}</Copy></View>
         <View style={{...row,gap:4}}>{['🎉','✨','💪'].map(wish=><Button key={wish} label={wishedAlready(person.id)?'✓':wish} variant="secondary" disabled={busy||wishedAlready(person.id)} onPress={()=>void wishBirthday(person,wish+' Happy birthday!')}/>)}</View>
@@ -2175,7 +2175,7 @@ export default function App(props:Props){
     posts:posts.length,comments:posts.reduce((sum,post)=>sum+post.comments,0),
     likes:posts.reduce((sum,post)=>sum+post.likes,0),reposts:posts.reduce((sum,post)=>sum+post.reposts,0),
     follows:Object.values(follows).filter(Boolean).length,messages:Object.values(chats).reduce((sum,room)=>sum+room.length,0),
-    activity:posts.slice(0,8).map((post,index)=>({id:post.id,name:post.author.name,kind:'post',created:Date.now()-index*3600000,excerpt:post.body})),
+    activity:posts.slice(0,8).map((post,index)=>({id:post.id,name:displayHandle(post.author),kind:'post',created:Date.now()-index*3600000,excerpt:post.body})),
   }
   function changeDemoAccount(id:string,role:Role,verified:boolean,teacher:boolean){
     const existing=demoAccounts.find(account=>account.person.id===id)
@@ -2193,7 +2193,7 @@ export default function App(props:Props){
     Press:<Suspense fallback={<Loading/>}><Press base={base} token={token} demo={demo} initialArticle={pressArticle} onSeen={()=>setPressUnread(0)}/></Suspense>,
     Admin:(demo||user.isAdmin)&&<Suspense fallback={<Loading/>}><Admin base={base} token={token}
       sample={demo?{overview:demoOverview,accounts:demoAccounts}:undefined} onSampleChange={changeDemoAccount}/></Suspense>,
-    Notifications:demo&&notifications?<Card><View style={row}><Avatar person={people[1]}/><View style={{flex:1}}><Copy weight={800}>Tobi A. liked your post</Copy><Copy color={theme.muted} size={12}>Today</Copy></View></View><View style={row}><Avatar person={people[4]}/><View style={{flex:1}}><Copy weight={800}>Code Club shared a new post</Copy><Copy color={theme.muted} size={12}>Yesterday</Copy></View></View></Card>:notificationsLoading?<Loading/>:notificationItems.length?<View style={stack}>{notificationItems.map(item=><Pressable key={item.id} accessibilityRole="button" onPress={()=>void openNotification(item)} style={{...row,alignItems:'flex-start',padding:13,borderRadius:16,borderWidth:1,borderColor:theme.border,backgroundColor:item.read?theme.card:theme.chip}}>{item.actor?<Avatar person={item.actor} size={42}/>:<IconTile name="bell" size={42}/>}<View style={{flex:1,gap:3}}><Copy weight={item.read?600:800}>{item.body}</Copy><Copy size={12} color={theme.muted}>{shortTime(item.created)}</Copy></View></Pressable>)}<View style={{...row,justifyContent:'space-between',flexWrap:'wrap'}}><Button label="Mark all as read" variant="secondary" onPress={()=>{void call('/notifications/read-all',{method:'PUT'});setNotificationItems(previous=>previous.map(item=>({...item,read:true})));setUnread(false)}}/><View style={row}>{notificationHistory.length>0&&<Button label="Previous" variant="plain" onPress={()=>{const previous=[...notificationHistory];setNotificationCursor(previous.pop()??'');setNotificationHistory(previous)}}/>}{notificationNextCursor&&<Button label="Next" variant="secondary" onPress={()=>{setNotificationHistory(previous=>[...previous,notificationCursor]);setNotificationCursor(notificationNextCursor)}}/>}</View></View><Copy center size={12} color={theme.muted}>Page {notificationHistory.length+1}</Copy></View>:<Empty title="You’re all caught up" detail="New activity will appear here."/>,
+    Notifications:demo&&notifications?<Card><View style={row}><Avatar person={people[1]}/><View style={{flex:1}}><Copy weight={800}>Tobi A. liked your post</Copy><Copy color={theme.muted} size={12}>Today</Copy></View></View><View style={row}><Avatar person={people[4]}/><View style={{flex:1}}><Copy weight={800}>Code Club shared a new post</Copy><Copy color={theme.muted} size={12}>Yesterday</Copy></View></View></Card>:notificationsLoading?<Loading/>:notificationItems.length?<View style={stack}>{notificationItems.map(item=><Pressable key={item.id} accessibilityRole="button" onPress={()=>void openNotification(item)} style={{...row,alignItems:'flex-start',padding:13,borderRadius:16,borderWidth:1,borderColor:theme.border,backgroundColor:item.read?theme.card:theme.chip}}>{item.actor?<Avatar person={item.actor} size={42}/>:<IconTile name="bell" size={42}/>}<View style={{flex:1,gap:3}}><Copy weight={item.read?600:800}>{item.actor?displayHandle(item.actor)+' ':''}{item.body}</Copy><Copy size={12} color={theme.muted}>{shortTime(item.created)}</Copy></View></Pressable>)}<View style={{...row,justifyContent:'space-between',flexWrap:'wrap'}}><Button label="Mark all as read" variant="secondary" onPress={()=>{void call('/notifications/read-all',{method:'PUT'});setNotificationItems(previous=>previous.map(item=>({...item,read:true})));setUnread(false)}}/><View style={row}>{notificationHistory.length>0&&<Button label="Previous" variant="plain" onPress={()=>{const previous=[...notificationHistory];setNotificationCursor(previous.pop()??'');setNotificationHistory(previous)}}/>}{notificationNextCursor&&<Button label="Next" variant="secondary" onPress={()=>{setNotificationHistory(previous=>[...previous,notificationCursor]);setNotificationCursor(notificationNextCursor)}}/>}</View></View><Copy center size={12} color={theme.muted}>Page {notificationHistory.length+1}</Copy></View>:<Empty title="You’re all caught up" detail="New activity will appear here."/>,
   }
   let sheet:React.ReactNode
   if(overlay?.kind==='connections'){

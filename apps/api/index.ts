@@ -44,6 +44,7 @@ async function privateMediaUrl(env:Env,key:string,url:string){
   return link.href
 }
 const person=(user:PublicAccount,url:string):Person=>({id:user.id,name:user.name,username:user.username??undefined,bio:user.bio??undefined,initials:initials(user.name),role:user.role,color:user.role==='tech'?'#CFE8FF':'#FFD9B8',detail:user.teacher?'Teacher':user.role==='tech'?'Tech creator':'Student',teacher:Boolean(user.teacher),birthday:user.dob?user.dob.slice(5):undefined,verified:user.role==='tech'||Boolean(user.verified),avatar:user.avatar_media?mediaUrl(user.avatar_media,url):undefined,cover:user.cover_media?mediaUrl(user.cover_media,url):undefined})
+const handleOf=(user:{id:string;username?:string|null})=>(user.username??'').replace(/^@+/,'')||'member_'+user.id.slice(0,8)
 const readBody=async(request:Request)=>request.json<Record<string,unknown>>().catch(()=>null)
 const time=(date:number)=>new Date(date).toISOString()
 const now=()=>Date.now()
@@ -95,7 +96,7 @@ async function createNotification(env:Env,ctx:WaitContext,db:D1Database,userId:s
   const devices=(await db.prepare('SELECT id,platform,endpoint,token FROM notification_devices WHERE user_id=?').bind(userId).all<PushDevice>()).results
   if(devices.length&&!muted){
     const actor=actorId?await db.prepare('SELECT username FROM users WHERE id=?').bind(actorId).first<{username:string}>():null
-    ctx.waitUntil(sendPush(env,db,devices,kind==='call'?'Incoming call':'dameen',actor?.username?actor.username+' '+body:body,entityId,notificationId,kind))
+    ctx.waitUntil(sendPush(env,db,devices,kind==='call'?'Incoming call':'dameen',actorId?(actor?.username||'member_'+actorId.slice(0,8))+' '+body:body,entityId,notificationId,kind))
   }
 }
 function sendAccountEmail(key:string,from:string,to:string,message:{subject:string;text:string;html?:string;idempotencyKey?:string}){
@@ -208,7 +209,7 @@ app.get('/api/public/posts/:id',async c=>{
   if(!post)return c.json({error:'Post unavailable.'},404)
   const searchPublic=Boolean(post.search_public)
   return c.json({
-    id:post.id,body:post.body,created:time(post.created),searchPublic,handle:post.username,username:post.username||post.name,
+    id:post.id,body:post.body,created:time(post.created),searchPublic,handle:post.username,username:post.username||'',
     avatar:post.avatar_media?mediaUrl(post.avatar_media,c.req.url):undefined,
     image:post.media&&post.media_kind==='image'?mediaUrl(post.media,c.req.url):undefined,
     media:searchPublic&&post.media?new URL('/api/public/post-media/'+post.id,c.req.url).href:undefined,
@@ -785,18 +786,18 @@ app.post('/api/people/:id/birthday-wish',async c=>{
   const target=await db.prepare('SELECT id,name,role,username,verified,teacher,dob,avatar_media,cover_media,bio FROM users WHERE id=?').bind(c.req.param('id')).first<PublicAccount>()
   if(!target||target.id===me.id)return c.json({error:'Profile unavailable.'},404)
   const day=birthdayWindow().find(item=>item.md===target.dob?.slice(5)||item.md==='02-28'&&target.dob?.slice(5)==='02-29')
-  if(!target.dob||!day)return c.json({error:'It is not '+target.name.split(' ')[0]+'’s birthday today.'},400)
+  if(!target.dob||!day)return c.json({error:'It is not '+handleOf(target)+'’s birthday today.'},400)
   const input=await readBody(c.req.raw)
-  const body=clean(input?.body,240)||('Happy birthday, '+target.name.split(' ')[0]+'! 🎂🎉')
+  const body=clean(input?.body,240)||('Happy birthday, '+handleOf(target)+'! 🎂🎉')
   const wish=await db.prepare('INSERT INTO birthday_wishes (sender,recipient,year,created,body) VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING').bind(me.id,target.id,day.year,now(),body).run()
-  if(!wish.meta.changes)return c.json({error:'You already wished '+target.name.split(' ')[0]+' a happy birthday.'},409)
+  if(!wish.meta.changes)return c.json({error:'You already wished '+handleOf(target)+' a happy birthday.'},409)
   const [first,second]=[me.id,target.id].sort()
   await db.prepare('INSERT INTO rooms VALUES (?,?,?) ON CONFLICT DO NOTHING').bind(crypto.randomUUID(),first,second).run()
   const room=await db.prepare('SELECT id FROM rooms WHERE first_user=? AND second_user=?').bind(first,second).first<{id:string}>()
   if(!room)return c.json({error:'Could not send your wish.'},500)
   const message={id:crypto.randomUUID(),author:person(me,c.req.url),body}
   await db.prepare('INSERT INTO messages (id,room,author,body,created) VALUES (?,?,?,?,?)').bind(message.id,room.id,me.id,message.body,now()).run()
-  await createNotification(c.env,c.executionCtx,db,target.id,me.id,'birthday',target.id,me.name+' sent you a birthday wish','birthday:'+target.id+':'+day.year)
+  await createNotification(c.env,c.executionCtx,db,target.id,me.id,'birthday',target.id,'sent you a birthday wish','birthday:'+target.id+':'+day.year)
   c.executionCtx.waitUntil(c.env.ROOMS.getByName(room.id).fetch('https://room.internal/notify',{method:'POST',body:JSON.stringify(message)}))
   return c.json({ok:true,room:room.id},201)
 })
@@ -835,7 +836,7 @@ app.get('/api/admin/overview',async c=>{
       (SELECT COUNT(*) FROM reactions WHERE kind='repost') reposts,
       (SELECT COUNT(*) FROM follows) follows,
       (SELECT COUNT(*) FROM messages) messages`).bind(week),
-    db.prepare(`SELECT activity.id,u.name,activity.kind,activity.created,activity.excerpt
+    db.prepare(`SELECT activity.id,COALESCE(u.username,'member_'||substr(u.id,1,8)) name,activity.kind,activity.created,activity.excerpt
       FROM (
         SELECT id,id author,'signup' kind,created,NULL excerpt FROM users WHERE created IS NOT NULL
         UNION ALL SELECT id,author,'post',created,substr(body,1,120) FROM posts
@@ -1382,7 +1383,7 @@ app.put('/api/people/:id/follow',async c=>{
   await db.prepare(body.active?'INSERT INTO follows VALUES (?,?) ON CONFLICT DO NOTHING':'DELETE FROM follows WHERE follower=? AND target=?').bind(me,target).run()
   if(body.active){
     const actor=c.get('user')
-    await createNotification(c.env,c.executionCtx,db,target,me,'follow',me,actor.name+' started following you','follow:'+me)
+    await createNotification(c.env,c.executionCtx,db,target,me,'follow',me,'started following you','follow:'+me)
   }
   return c.json({ok:true})
 })
@@ -1472,7 +1473,7 @@ app.post('/api/rooms/:id/streak',async c=>{
   await db.prepare(`INSERT INTO chat_streaks(room,started_by,created,first_sent_at,second_sent_at,expires_at)
     VALUES (?,?,?,?,?,?) ON CONFLICT(room) DO NOTHING`).bind(room,account.id,at,direct?.first_user===account.id?at:null,direct?.first_user===account.id?null:at,at+86400000).run()
   const other=await db.prepare('SELECT CASE WHEN first_user=? THEN second_user ELSE first_user END target FROM rooms WHERE id=?').bind(account.id,room).first<{target:string}>()
-  if(other)await createNotification(c.env,c.executionCtx,db,other.target,account.id,'message',room,account.name+' started a chat streak with you 🔥','streak:'+room)
+  if(other)await createNotification(c.env,c.executionCtx,db,other.target,account.id,'message',room,'started a chat streak with you 🔥','streak:'+room)
   return c.json(await streakView(db,room),201)
 })
 app.post('/api/groups',async c=>{
@@ -1605,7 +1606,7 @@ app.post('/api/rooms/:id/whot',async c=>{
   const version=row.version+1
   const state=JSON.stringify(next)
   const writes=[db.prepare('UPDATE whot_matches SET state=?,version=? WHERE room=? AND id=? AND version=?').bind(state,version,room,row.id,row.version)]
-  const result={id:'whot-result:'+row.id,author:person(account,c.req.url),body:account.name+' won the Whot match.',createdAt:time(now())}
+  const result={id:'whot-result:'+row.id,author:person(account,c.req.url),body:handleOf(account)+' won the Whot match.',createdAt:time(now())}
   if(next.winner!==undefined)writes.push(db.prepare('INSERT OR IGNORE INTO messages (id,room,author,body,created) SELECT ?,?,?,?,? WHERE changes()=1').bind(result.id,room,account.id,result.body,Date.parse(result.createdAt)))
   const [write]=await db.batch(writes)
   if(!write.meta.changes)return c.json({error:'The match changed.'},409)
@@ -1629,7 +1630,7 @@ app.get('/api/rooms/:id/messages',async c=>{
   const messageLimit=paged?31:100
   const callLimit=paged?31:40
   const [messages,calls,reactionRows]=await Promise.all([
-    c.env.DB.prepare('SELECT u.id,u.name,u.role,u.username,u.verified,u.teacher,u.dob,u.avatar_media,u.cover_media,u.bio,m.id note_id,m.body,m.read_at,m.created,m.edited_at,m.media,m.media_kind,m.media_type,m.view_once,m.viewed_at,m.reply_to,rm.body reply_body,rm.media_type reply_media_type,rm.view_once reply_view_once,ru.name reply_author_name FROM messages m JOIN users u ON u.id=m.author LEFT JOIN messages rm ON rm.id=m.reply_to AND rm.room=m.room LEFT JOIN users ru ON ru.id=rm.author WHERE m.room=? AND m.created<? ORDER BY m.created DESC LIMIT ?').bind(room,before,messageLimit).all<NoteRow&ReplyColumns&{read_at:number|null;created:number;media:string|null;media_kind:'image'|'video'|null;media_type:'image'|'video'|'audio'|null;view_once:number;viewed_at:number|null}>(),
+    c.env.DB.prepare('SELECT u.id,u.name,u.role,u.username,u.verified,u.teacher,u.dob,u.avatar_media,u.cover_media,u.bio,m.id note_id,m.body,m.read_at,m.created,m.edited_at,m.media,m.media_kind,m.media_type,m.view_once,m.viewed_at,m.reply_to,rm.body reply_body,rm.media_type reply_media_type,rm.view_once reply_view_once,COALESCE(ru.username,\'member_\'||substr(ru.id,1,8)) reply_author_name FROM messages m JOIN users u ON u.id=m.author LEFT JOIN messages rm ON rm.id=m.reply_to AND rm.room=m.room LEFT JOIN users ru ON ru.id=rm.author WHERE m.room=? AND m.created<? ORDER BY m.created DESC LIMIT ?').bind(room,before,messageLimit).all<NoteRow&ReplyColumns&{read_at:number|null;created:number;media:string|null;media_kind:'image'|'video'|null;media_type:'image'|'video'|'audio'|null;view_once:number;viewed_at:number|null}>(),
     c.env.DB.prepare(`SELECT x.id,x.caller,x.callee,x.video,x.state,x.created,x.expires,x.connected_at,x.ended_at,
       u.name,u.role,u.username,u.verified,u.teacher,u.dob,u.avatar_media,u.cover_media,u.bio
       FROM calls x JOIN users u ON u.id=x.caller WHERE x.room=? AND x.created<? AND (x.state IN ('ended','declined') OR (x.state IN ('offered','ringing') AND x.expires<?))
@@ -1694,7 +1695,7 @@ app.post('/api/rooms/:id/messages',async c=>{
   if(!body&&!file) return c.json({error:'Enter a message or choose view-once media.'},400)
   let reply:MessageReply|undefined
   if(replyTo){
-    const target=await c.env.DB.prepare('SELECT m.id reply_to,m.body reply_body,m.media_type reply_media_type,m.view_once reply_view_once,u.name reply_author_name FROM messages m JOIN users u ON u.id=m.author WHERE m.id=? AND m.room=?').bind(replyTo,room).first<ReplyColumns>()
+    const target=await c.env.DB.prepare('SELECT m.id reply_to,m.body reply_body,m.media_type reply_media_type,m.view_once reply_view_once,COALESCE(u.username,\'member_\'||substr(u.id,1,8)) reply_author_name FROM messages m JOIN users u ON u.id=m.author WHERE m.id=? AND m.room=?').bind(replyTo,room).first<ReplyColumns>()
     if(!target)return c.json({error:'The message you are replying to is unavailable.'},404)
     reply=replyView(target)
   }
@@ -1722,7 +1723,7 @@ app.post('/api/rooms/:room/messages/:id/saved',async c=>{
   if(!await member(db,room,account.id))return c.json({error:'Conversation unavailable.'},404)
   const media=await db.prepare('SELECT author,media_type,media_kind FROM messages WHERE id=? AND room=? AND media IS NOT NULL AND view_once=0').bind(id,room).first<{author:string;media_type:string|null;media_kind:string|null}>()
   if(!media||media.author===account.id)return c.json({error:'Media unavailable.'},404)
-  await createNotification(c.env,c.executionCtx,db,media.author,account.id,'message',room,account.name+' saved your '+(media.media_type??media.media_kind??'media'),'saved:'+id+':'+account.id)
+  await createNotification(c.env,c.executionCtx,db,media.author,account.id,'message',room,'saved your '+(media.media_type??media.media_kind??'media'),'saved:'+id+':'+account.id)
   return c.json({ok:true})
 })
 app.post('/api/rooms/:room/messages/:id/open-once',async c=>{
