@@ -75,3 +75,51 @@ export function RecordingStrip(){
     <View style={{flex:1,minWidth:0}}><Bars count={28} height={24} color={theme.purple}/></View>
   </View>
 }
+
+export type ReceiptStatus='sending'|'sent'|'seen'
+const receiptLabel:Record<ReceiptStatus,string>={sending:'Sending message',sent:'Message sent',seen:'Message seen'}
+// Matches the sky blue used for seen ticks; light enough to hold contrast on both the light and dark outgoing bubbles.
+const seenBlue='#7FD4FF'
+const sentGrey='#FFFFFFA6'
+const tickSize=12
+const tickStep=5
+
+/**
+ * Receipt for the viewer's own messages: nothing yet while sending, one grey tick once sent, two blue ticks once seen.
+ * The box is always the same size, so a status change never moves the bubble. `entering` plays the sent
+ * tick in when the message has only just been delivered (the pending bubble is swapped for the saved one).
+ */
+export function MessageReceipt({status,entering=false,hint}:{status:ReceiptStatus;entering?:boolean;hint?:string}){
+  const {reduced}=useDesign()
+  const sentIn=useRef(new Animated.Value(status==='sending'||(entering&&!reduced)?0:1)).current
+  const seenIn=useRef(new Animated.Value(status==='seen'?1:0)).current
+  const first=useRef(true)
+  useEffect(()=>{
+    const run=(value:Animated.Value,toValue:number,duration:number,delay=0)=>Animated.timing(value,{toValue,duration,delay,easing:Easing.out(Easing.cubic),useNativeDriver:native,isInteraction:false})
+    const wasFirst=first.current
+    first.current=false
+    if(reduced){sentIn.setValue(status==='sending'?0:1);seenIn.setValue(status==='seen'?1:0);return}
+    const motion:Animated.CompositeAnimation[]=[]
+    if(status!=='sending'&&(!wasFirst||entering))motion.push(run(sentIn,1,160))
+    else if(status==='sending')sentIn.setValue(0)
+    else sentIn.setValue(1)
+    if(status==='seen'&&!wasFirst)motion.push(run(seenIn,1,220,70))
+    else seenIn.setValue(status==='seen'?1:0)
+    const group=Animated.parallel(motion)
+    group.start()
+    return ()=>group.stop()
+  },[status,reduced,entering,sentIn,seenIn])
+  const pop={opacity:sentIn,transform:[{scale:sentIn.interpolate({inputRange:[0,1],outputRange:[.7,1]})}]}
+  const second={opacity:seenIn,transform:[{scale:seenIn.interpolate({inputRange:[0,1],outputRange:[.7,1]})}]}
+  const box=tickSize+tickStep
+  return <View accessible accessibilityRole="image" accessibilityLabel={receiptLabel[status]} accessibilityHint={hint} style={{alignSelf:'flex-end',width:box,height:tickSize+2,justifyContent:'center'}}>
+    {status==='sending'&&<View style={{position:'absolute',right:tickSize/2-2,width:4,height:4,borderRadius:2,backgroundColor:sentGrey,opacity:.6}}/>}
+    {/* Front tick: always the sent tick; it stays in place and only changes colour when seen. */}
+    <Animated.View style={{position:'absolute',left:tickStep,...pop}}>
+      <Icon name="check" size={tickSize} color={sentGrey} strong/>
+      <Animated.View style={{position:'absolute',opacity:seenIn}}><Icon name="check" size={tickSize} color={seenBlue} strong/></Animated.View>
+    </Animated.View>
+    {/* Second tick: only exists once seen, and arrives just after the colour starts to change. */}
+    <Animated.View style={{position:'absolute',left:0,...second}}><Icon name="check" size={tickSize} color={seenBlue} strong/></Animated.View>
+  </View>
+}
