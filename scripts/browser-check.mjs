@@ -75,7 +75,7 @@ try{
   await button('Comments').first().click()
   await button('Like comment').first().click()
   await visible(button('Unlike comment'))
-  await button('Reply').first().click()
+  await button('Comment',{exact:true}).first().click()
   await visible(text('Replying to bello'))
   const commentInput=page.getByLabel('Add a comment',{exact:true})
   await commentInput.click()
