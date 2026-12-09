@@ -2,7 +2,7 @@ import React,{useEffect,useRef,useState} from 'react'
 import {Animated,Image,Pressable,ScrollView,View,Platform} from 'react-native'
 import {commentGifs,commentStickers,type CommentAttachment,type Note,type Person} from './index'
 import {gifImages} from './commentGifs'
-import {Avatar,Button,Copy,displayHandle,Field,Icon,IconButton,LinkedText,PersonName,row,spread,useDesign} from './ui'
+import {Avatar,Button,Copy,displayHandle,Field,Icon,IconButton,LinkedText,PersonName,row,spread,useDesign,type Glyph} from './ui'
 import {MentionField} from './Social'
 
 export type GifRenderer=React.ComponentType<{uri:string;label:string;animate:boolean}>
@@ -24,6 +24,32 @@ function CommentMedia({attachment,renderGif:Gif}:{attachment:CommentAttachment;r
   return <Image accessibilityLabel="Comment photo" source={{uri:attachment.url}} resizeMode="cover"
     style={{width:200,maxWidth:'100%',height:136,borderRadius:12,backgroundColor:theme.chip}}/>
 }
+const likeRed='#E64661'
+/** Compact comment action: Like pops when it turns on, both press down slightly. Motion is skipped under reduced motion. */
+function CommentAction({icon,label,text,count,active,pressed,disabled,onPress}:{icon:Glyph;label:string;text?:string;count?:number;active?:boolean;pressed?:boolean;disabled?:boolean;onPress:()=>void}){
+  const {theme,reduced}=useDesign()
+  const press=useRef(new Animated.Value(1)).current
+  const pop=useRef(new Animated.Value(1)).current
+  const wasActive=useRef(active)
+  const native=Platform.OS!=='web'
+  useEffect(()=>{
+    const turnedOn=!wasActive.current&&active
+    wasActive.current=active
+    if(!turnedOn||reduced)return
+    Animated.sequence([Animated.timing(pop,{toValue:1.3,duration:110,useNativeDriver:native,isInteraction:false}),Animated.spring(pop,{toValue:1,friction:5,tension:220,useNativeDriver:native,isInteraction:false})]).start()
+  },[active,reduced,pop,native])
+  const squeeze=(toValue:number)=>{if(!reduced&&!disabled)Animated.timing(press,{toValue,duration:toValue===1?150:90,useNativeDriver:native,isInteraction:false}).start()}
+  const color=active?likeRed:theme.muted
+  const aria=pressed===undefined?{}:{'aria-pressed':pressed}
+  return <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled} onPress={onPress} onPressIn={()=>squeeze(.94)} onPressOut={()=>squeeze(1)} hitSlop={{top:4,bottom:4}} {...aria}
+    style={({hovered,pressed:down}:{hovered?:boolean;pressed:boolean})=>({...row,gap:5,minHeight:36,paddingHorizontal:10,borderRadius:18,backgroundColor:down||hovered?theme.chip:'transparent',opacity:disabled?.5:1})}>
+    <Animated.View style={{...row,gap:5,transform:[{scale:press}]}}>
+      <Animated.View style={{transform:[{scale:pop}]}}><Icon name={icon} size={17} color={color} strong={active}/></Animated.View>
+      {text&&<Copy size={12} weight={700} color={active?theme.ink:theme.muted}>{text}</Copy>}
+      {count!==undefined&&<View style={{minWidth:10}}><Copy size={12} weight={700} color={active?theme.ink:theme.muted}>{count||''}</Copy></View>}
+    </Animated.View>
+  </Pressable>
+}
 function CommentEntry({item,onProfile,onReply,onLike,highlighted,renderGif}:{item:Note;onProfile:(person:Person)=>void;onReply:(note:Note)=>void;onLike:(note:Note)=>void;highlighted:boolean;renderGif?:GifRenderer}){
   const {reduced,theme}=useDesign()
   // Only a comment the person just wrote animates in. Loaded comments render in place so the list never pops.
@@ -37,7 +63,10 @@ function CommentEntry({item,onProfile,onReply,onLike,highlighted,renderGif}:{ite
       {item.replyTo&&<Copy size={12} color={theme.muted}>Replying to {item.replyTo}</Copy>}
       {!!item.body&&<LinkedText>{item.body}</LinkedText>}
       {item.attachment&&<CommentMedia attachment={item.attachment} renderGif={renderGif}/>}
-      <View style={row}><Button label={item.liked?'Unlike comment':'Like comment'} variant="plain" disabled={item.pending} onPress={()=>onLike(item)}/>{!!item.likes&&<Copy size={12}>{item.likes}</Copy>}<Button label="Reply" variant="plain" disabled={item.pending} onPress={()=>onReply(item)}/></View>
+      <View style={{...row,gap:2,marginLeft:-10}}>
+        <CommentAction icon={item.liked?'heartOn':'heart'} label={item.liked?'Unlike comment':'Like comment'} count={item.likes??0} active={!!item.liked} pressed={!!item.liked} disabled={item.pending} onPress={()=>onLike(item)}/>
+        <CommentAction icon="cm" label="Comment" text="Comment" disabled={item.pending} onPress={()=>onReply(item)}/>
+      </View>
     </View>
   </Animated.View>
 }

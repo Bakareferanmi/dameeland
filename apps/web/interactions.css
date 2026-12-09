@@ -1,6 +1,14 @@
 [role="button"]:focus-visible,[role="radio"]:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid #9B7BFF!important;outline-offset:2px}
+/* Fields are a rounded, bordered wrapper around a bare input. The input's own focus outline is a sharp rectangle drawn inside
+   that rounded shape, so the ring moves to the wrapper, where it follows the wrapper's border radius. Inputs that carry their
+   own border and radius (and so need no wrapper) keep the global outline above. Without :has() support nothing changes. */
+@supports selector(:has(*)){
+  [data-focus-ring] input:focus-visible,[data-focus-ring] textarea:focus-visible{outline:none!important}
+  [data-focus-ring]:has(input:focus-visible,textarea:focus-visible){outline:2px solid #9B7BFF;outline-offset:2px}
+}
 /* The search field's icon and input share one focus border. */
 input[data-testid="explore-search-input"]:focus-visible{outline:none!important}
+[data-focus-ring]:has(input[data-testid="explore-search-input"]:focus-visible){outline:none}
 [data-testid="main-scroll"]{overscroll-behavior-y:contain;scrollbar-width:thin}
 @media (prefers-reduced-motion:no-preference){
   [role="button"],[role="radio"]{transition:background-color 150ms ease-out,opacity 120ms ease-out}

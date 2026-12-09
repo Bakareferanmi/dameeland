@@ -103,12 +103,15 @@ export function Card({children,style}:{children:React.ReactNode;style?:ViewStyle
   return <View style={[{backgroundColor:theme.card,borderColor:theme.border,borderWidth:1,borderRadius:20,padding:16,gap:13},style]}>{children}</View>
 }
 
+/** Web only: marks a rounded field wrapper so the focus ring follows its corners (see apps/web/interactions.css). Ignored on native. */
+export const focusRing:object={dataSet:{focusRing:'true'}}
+
 export function Field({label,glyph,action,onAction,actionLabel,style,onFocus,onBlur,...props}:TextInputProps&{label:string;glyph?:Glyph;action?:Glyph;onAction?:()=>void;actionLabel?:string}){
   const {theme,font}=useDesign()
   const [focused,setFocused]=useState(false)
   return <View style={{gap:7,flexShrink:1}}>
     <Copy size={13} weight={800}>{label}</Copy>
-    <View style={{...row,gap:8,paddingLeft:glyph?13:0,borderRadius:13,borderWidth:1,borderColor:focused?theme.purple:theme.border,backgroundColor:theme.card}}>
+    <View {...focusRing} style={{...row,gap:8,paddingLeft:glyph?13:0,borderRadius:13,borderWidth:1,borderColor:focused?theme.purple:theme.border,backgroundColor:theme.card,opacity:props.editable===false?.6:1}}>
       {glyph&&<Icon name={glyph} color={theme.muted} size={19}/>}
       <TextInput accessibilityLabel={label} placeholderTextColor={theme.muted} {...props}
         onFocus={event=>{setFocused(true);onFocus?.(event)}} onBlur={event=>{setFocused(false);onBlur?.(event)}}
