@@ -182,9 +182,9 @@ function CreateSheet({call,verified,pickMedia,pickCamera,notify,fail,onClose,onP
   </Sheet>
 }
 
-function PeekItem({peek,height,active,near,paused,muted,own,Reel,onTap,onLike,onComments,onShare,onMore,onProfile}:{
+function PeekItem({peek,height,active,near,paused,muted,own,Reel,onTap,onLike,onComments,onShare,onMore,onCreate,onProfile}:{
   peek:Peek;height:number;active:boolean;near:boolean;paused:boolean;muted:boolean;own:boolean;Reel?:ReelPlayer
-  onTap:()=>void;onLike:()=>void;onComments:()=>void;onShare:()=>void;onMore:()=>void;onProfile?:()=>void
+  onTap:()=>void;onLike:()=>void;onComments:()=>void;onShare:()=>void;onMore:()=>void;onCreate:()=>void;onProfile?:()=>void
 }){
   const [broken,setBroken]=useState(false)
   const Player=Platform.OS==='web'?WebReel:Reel
@@ -200,6 +200,11 @@ function PeekItem({peek,height,active,near,paused,muted,own,Reel,onTap,onLike,on
     <Pressable accessibilityRole="button" accessibilityLabel={paused?'Play Peek':'Pause Peek'} onPress={onTap} style={StyleFill}/>
     {paused&&active&&<View pointerEvents="none" style={{...StyleFill,alignItems:'center',justifyContent:'center'}}><View style={{width:68,height:68,borderRadius:34,backgroundColor:shade,alignItems:'center',justifyContent:'center'}}><Icon name="play" color={white} size={32} strong/></View></View>}
     <View pointerEvents="box-none" style={{position:'absolute',right:6,bottom:18,gap:6,alignItems:'center'}}>
+      {/* Posting lives at the top of the thumb-side rail, with a video icon and a caption, so it is not mistaken for the app's own "+" Create post button. */}
+      <View style={{alignItems:'center',marginBottom:10}}>
+        <IconButton name="vid" label="Post a Peek" solid onPress={onCreate}/>
+        <Copy size={12} weight={800} color={white}>Post</Copy>
+      </View>
       {rail('heart',peek.liked?'Unlike Peek':'Like Peek',onLike,peek.likes,peek.liked)}
       {rail('cm','Comments',onComments,peek.comments)}
       {rail('sh','Share Peek',onShare)}
@@ -309,13 +314,12 @@ export default function PeekScreen({call,user,verified,demo,focusId,pickMedia,pi
       onScrollToIndexFailed={info=>setTimeout(()=>list.current?.scrollToOffset({offset:info.index*height,animated:true}),60)}
       ListFooterComponent={more?<View style={{height,alignItems:'center',justifyContent:'center'}}><ActivityIndicator color={white}/></View>:undefined}
       renderItem={({item,index})=><PeekItem peek={item} height={height} active={item.id===(activeId??items[0].id)} near={Math.abs(index-activeIndex)<=1} paused={paused} muted={muted} own={item.author.id===user.id} Reel={renderReel}
-        onTap={()=>setPaused(value=>!value)} onLike={()=>void toggleLike(item)} onComments={()=>setSheet({kind:'comments',id:item.id})} onShare={()=>setSheet({kind:'share',id:item.id})} onMore={()=>setSheet({kind:'more',id:item.id})}
+        onTap={()=>setPaused(value=>!value)} onLike={()=>void toggleLike(item)} onComments={()=>setSheet({kind:'comments',id:item.id})} onShare={()=>setSheet({kind:'share',id:item.id})} onMore={()=>setSheet({kind:'more',id:item.id})} onCreate={()=>setSheet({kind:'create'})}
         onProfile={onProfile?()=>onProfile(item.author):undefined}/>}/>}
     {status!=='loading'&&<View pointerEvents="box-none" style={{position:'absolute',left:10,right:10,top:10,...spread}}>
       <Pressable accessibilityRole="button" accessibilityLabel={muted?'Turn sound on':'Turn sound off'} accessibilityState={{selected:!muted}} onPress={()=>setMuted(value=>!value)} style={{...row,gap:6,minHeight:40,paddingHorizontal:12,borderRadius:20,backgroundColor:shade}}>
         <View style={{opacity:muted?.55:1}}><Icon name="speaker" color={white} size={18} strong={!muted}/></View><Copy color={white} size={12} weight={800}>{muted?'Sound off':'Sound on'}</Copy>
       </Pressable>
-      <IconButton name="plus" label="Post a Peek" solid onPress={()=>setSheet({kind:'create'})}/>
     </View>}
     {sheet?.kind==='create'&&<CreateSheet call={call} verified={verified} pickMedia={pickMedia} pickCamera={pickCamera} notify={notify} fail={fail} onClose={()=>setSheet(null)}
       onPosted={peek=>{setItems(current=>[peek,...current.filter(item=>item.id!==peek.id)]);setSheet(null);setActiveId(peek.id);setStatus('ready');setTimeout(()=>list.current?.scrollToOffset({offset:0,animated:true}),60)}}/>}
