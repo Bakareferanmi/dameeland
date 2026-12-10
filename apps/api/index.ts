@@ -461,8 +461,13 @@ async function storedMedia(bucket:R2Bucket,id:string,cacheControl:string,request
   if(range){
     const size=object.size
     let start:number,end:number
-    if('suffix' in range){start=Math.max(0,size-range.suffix);end=size-1}
-    else{start=range.offset??0;end=Math.min(size-1,start+(range.length??size-start)-1)}
+    // R2 can report every key of the range, with the ones that were not asked for set to undefined, so a key being present
+    // does not mean it has a value. Checking only `'suffix' in range` made every ranged reply carry "bytes NaN-…", which browsers reject.
+    const suffix='suffix' in range&&typeof range.suffix==='number'?range.suffix:undefined
+    const offset='offset' in range&&typeof range.offset==='number'?range.offset:0
+    const length='length' in range&&typeof range.length==='number'?range.length:undefined
+    if(suffix!==undefined){start=Math.max(0,size-suffix);end=size-1}
+    else{start=offset;end=Math.min(size-1,start+(length??size-start)-1)}
     headers.set('Content-Range','bytes '+start+'-'+end+'/'+size)
     headers.set('Content-Length',String(end-start+1))
     return new Response(object.body,{status:206,headers})

@@ -2,7 +2,7 @@ import React,{useEffect,useRef,useState} from 'react'
 import {Animated,Image,Pressable,ScrollView,View,Platform} from 'react-native'
 import {commentGifs,commentStickers,type CommentAttachment,type Note,type Person} from './index'
 import {gifImages} from './commentGifs'
-import {Avatar,Button,Copy,displayHandle,Field,Icon,IconButton,LinkedText,PersonName,row,spread,useDesign,type Glyph} from './ui'
+import {Avatar,Button,Copy,displayHandle,Field,Icon,IconButton,ImageViewer,LinkedText,PersonName,row,spread,useDesign,type Glyph} from './ui'
 import {MentionField} from './Social'
 
 export type GifRenderer=React.ComponentType<{uri:string;label:string;animate:boolean}>
@@ -21,8 +21,10 @@ function CommentMedia({attachment,renderGif:Gif}:{attachment:CommentAttachment;r
     return Gif?<Gif uri={uri} label={label+' GIF'} animate={!reduced}/>:<Image accessibilityLabel={label+' GIF'} source={{uri}} style={{width:96,height:64,borderRadius:10}}/>
   }
   if(attachment.url.toLowerCase().endsWith('.gif')&&Gif)return <Gif uri={attachment.url} label="Comment GIF" animate={!reduced}/>
-  return <Image accessibilityLabel="Comment photo" source={{uri:attachment.url}} resizeMode="cover"
-    style={{width:200,maxWidth:'100%',height:136,borderRadius:12,backgroundColor:theme.chip}}/>
+  return <ImageViewer uri={attachment.url} label="comment photo" style={{alignSelf:'flex-start',maxWidth:'100%'}}>
+    <Image accessibilityLabel="Comment photo" source={{uri:attachment.url}} resizeMode="cover"
+      style={{width:200,maxWidth:'100%',height:136,borderRadius:12,backgroundColor:theme.chip}}/>
+  </ImageViewer>
 }
 const likeRed='#E64661'
 /** Compact comment action: Like pops when it turns on, both press down slightly. Motion is skipped under reduced motion. */
