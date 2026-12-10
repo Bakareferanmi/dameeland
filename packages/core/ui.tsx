@@ -1,5 +1,5 @@
 import React,{createContext,useContext,useEffect,useRef,useState} from 'react'
-import {Animated,Image,Linking,Platform,Pressable,Text,TextInput,View,type TextInputProps,type ViewStyle} from 'react-native'
+import {Animated,Image,Linking,Modal,Platform,Pressable,Text,TextInput,View,useWindowDimensions,type TextInputProps,type ViewStyle} from 'react-native'
 import {danger,lime,teacherGold,themes,type Person} from './index'
 import {art} from './art'
 import {xmasHat} from './xmasArt'
@@ -197,4 +197,19 @@ export function IconButton({name,label,onPress,active=false,solid=false,count,si
     {count!==undefined&&<Copy color={color} size={12} weight={700}>{count}</Copy>}
     </Animated.View>
   </Pressable>
+}
+
+/** Wraps a picture so tapping it opens the whole picture over a dark backdrop. Tap anywhere, press Close or press Escape to dismiss. */
+export function ImageViewer({uri,label,children,style}:{uri:string;label:string;children:React.ReactNode;style?:ViewStyle}){
+  const [open,setOpen]=useState(false)
+  const {width,height}=useWindowDimensions()
+  return <>
+    <Pressable accessibilityRole="button" accessibilityLabel={'View '+label+' full size'} onPress={()=>setOpen(true)} style={style}>{children}</Pressable>
+    <Modal visible={open} transparent animationType="fade" onRequestClose={()=>setOpen(false)} {...({accessibilityLabel:label+' full view'} as object)}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Close picture" onPress={()=>setOpen(false)} style={{flex:1,backgroundColor:'rgba(8,5,16,.94)',alignItems:'center',justifyContent:'center'}}>
+        <Image accessibilityLabel={label} source={{uri}} resizeMode="contain" style={{width,height:height*.86}}/>
+      </Pressable>
+      <View style={{position:'absolute',top:Platform.OS==='ios'?56:18,right:16}}><IconButton name="close" label="Close picture" onPress={()=>setOpen(false)} solid/></View>
+    </Modal>
+  </>
 }
