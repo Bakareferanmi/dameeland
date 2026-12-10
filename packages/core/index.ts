@@ -54,6 +54,15 @@ export const storyLimit = 1
 export const verifiedStoryLimit = 5
 export const storyVideoLimit = 10
 export const verifiedStoryVideoLimit = 20
+/** Peek videos: seconds allowed for everyone, and for verified accounts. The 25 MB upload limit is the same as posts. */
+export const peekVideoLimit = 30
+export const verifiedPeekVideoLimit = 60
+export const peekCaptionMax = 300
+export const peekReportReasons = ['spam','inappropriate','harassment','other'] as const
+export type PeekReportReason = typeof peekReportReasons[number]
+export type Peek = {id:string; author:Person; caption:string; video:string; duration:number; createdAt:number; time:string; likes:number; liked:boolean; comments:number}
+export type PeekPage = {items:Peek[]; next:string|null}
+export type PeekComment = {id:string; author:Person; body:string; createdAt:number; time:string}
 export const teacherGold = '#E5A100'
 export type Story = {id:string;text:string;image?:string;video?:string;kind?:'image'|'video';background?:string;created:string;expires:string;likes?:number;liked?:boolean;viewed?:boolean}
 export type StoryGroup = {author:Person;stories:Story[]}

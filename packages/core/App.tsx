@@ -9,6 +9,7 @@ import {Avatar,Button,Card,Copy,Design,displayHandle,Field,focusRing,Icon,IconBu
 import type {ExtraPage} from './FeatureScreens'
 import {LoadingScreen} from './LoadingScreen'
 import {MessageReceipt,RecordingStrip,TypingBubble} from './ChatIndicators'
+import PeekScreen,{type ReelPlayer} from './Peek'
 import {GoogleButton} from './GoogleButton'
 import AccountRecovery from './AccountRecovery'
 import {useBrowserModalBack} from './useBrowserModalBack'
@@ -45,7 +46,7 @@ function ChatWhot({base,token,room,opponent}:{base:string;token:string;room:stri
 
 const sampleFollows:Record<string,string[]>={ada:['tobi','zee'],tobi:['ada','code'],zee:['ada','bello'],bello:['ada'],code:['tobi'],maths:['bello'],squad:['code']}
 
-type Page=ExtraPage|'Home'|'Learn'|'Explore'|'Play'|'Messages'|'Chat'|'Notifications'|'Profile'|'Settings'|'Quiz'|'Admin'|'Press'|'Practice'
+type Page=ExtraPage|'Home'|'Learn'|'Explore'|'Play'|'Messages'|'Chat'|'Notifications'|'Profile'|'Settings'|'Quiz'|'Admin'|'Press'|'Practice'|'Peek'
 type Room={id:string;person:Person;lastActivity?:string;lastActivityAt?:string;streak?:ChatStreak;unreadCount?:number}
 type RoomPage={items:Room[];nextCursor:string|null}
 type MessagePage={items:Note[];nextCursor:string|null}
@@ -96,7 +97,7 @@ type Props={
   loadToken?:()=>Promise<string|null>; saveToken?:(token:string|null)=>Promise<void>;
   openGoogle?:(getUrl:()=>Promise<string>)=>Promise<GoogleWindow>;
   callMedia?:CallMedia;
-  renderVideo?:React.ComponentType<{uri:string;autoPlay?:boolean;onError?:()=>void}>; renderAudio?:React.ComponentType<{uri:string}>;
+  renderReel?:ReelPlayer; renderVideo?:React.ComponentType<{uri:string;autoPlay?:boolean;onError?:()=>void}>; renderAudio?:React.ComponentType<{uri:string}>;
   notificationTarget?:string;
   modalViewport?:React.ComponentType<{color:string;children:React.ReactNode}>;
   pickMedia?:()=>Promise<Media|null>; pickCamera?:(options?:{maxDuration?:number})=>Promise<Media|null>; pickCommentMedia?:()=>Promise<Media|null>; voiceRecorder?:{start:()=>Promise<void>;stop:()=>Promise<Media|null>}; saveMedia?:(url:string,name:string)=>Promise<void>; renderGif?:GifRenderer; share?:(url:string,details?:{title:string;message:string})=>Promise<void>;
@@ -107,7 +108,7 @@ type Overlay={kind:'connections';list:FollowListKind;person:Person}|{kind:'comme
 // Dialogs need an accessible name so screen readers announce what opened.
 const overlayNames:Record<string,string>={connections:'People',comments:'Comments',share:'Share post',post:'Post',editPost:'Edit post',editMessage:'Edit message',article:'Article',story:'Story',photo:'Photo',create:'Create post',createGroup:'New group',groupSettings:'Group settings',wish:'Birthday wish',newStory:'New story',editProfile:'Edit profile',editUsername:'Change username',call:'Call'}
 type PageEntry={page:Page;profile:Person;room:Room|null;overlays:Overlay[];scrollY:number;lessonId:string;practiceTopic:PracticeTopic}
-const tabs:[Page,Glyph][]=[['Home','home'],['Learn','book'],['Explore','search'],['Play','game']]
+const tabs:[Page,Glyph][]=[['Home','home'],['Learn','book'],['Peek','vid'],['Explore','search'],['Play','game']]
 const localRooms=people.filter(p=>p.id in initialChats).map(person=>({id:person.id,person}))
 const storyPeople=[people[0],people[3],people[4],people[2],people[1]]
 const feedPageSize=20
@@ -645,6 +646,8 @@ export default function App(props:Props){
   const pending=useRef(new Set<string>())
   const scroll=useRef<React.ComponentRef<typeof ScrollView>>(null)
   const scrollOffsets=useRef<Partial<Record<Page,number>>>({})
+  // A Peek to open first, from a shared link or a notification. Cleared when the person leaves the Peek tab so the tab itself opens the normal feed.
+  const [peekFocus,setPeekFocus]=useState<string|undefined>()
   const pendingOffset=useRef<{page:Page;y:number}|null>(null)
   const stickToChatEnd=useRef(true)
   const initialChatScroll=useRef(true)
@@ -1219,6 +1222,7 @@ export default function App(props:Props){
     const handle='@'+person.username
     void props.share?.(sharedLink('profile',person.username),{title:handle+' on dameen',message:'View '+handle+' on dameen'}).then(()=>notify('Profile link ready to share')).catch(fail)
   }
+  useEffect(()=>{if(page!=='Peek')setPeekFocus(undefined)},[page])
   useEffect(()=>{
     if(sharedLinkHandled.current||stage!=='app'||(!demo&&!token))return
     const source=Platform.OS==='web'?window.location.href:props.initialUrl
@@ -1227,9 +1231,13 @@ export default function App(props:Props){
     const postId=params.get('post')??url.pathname.match(/^\/p\/([^/]+)/)?.[1]
     const profileId=params.get('profile')??url.pathname.match(/^\/u\/([^/]+)/)?.[1]
     const groupCode=params.get('group')
-    if(!postId&&!profileId&&!groupCode)return
+    const peekId=params.get('peek')
+    if(!postId&&!profileId&&!groupCode&&!peekId)return
     sharedLinkHandled.current=true
-    if(postId){
+    if(peekId){
+      if(demo)notify('Create an account to watch Peeks.','error')
+      else{setPeekFocus(peekId);open('Peek')}
+    }else if(postId){
       const request=demo?Promise.resolve(initialPosts.find(post=>post.id===postId)):call<Post>('/posts/'+encodeURIComponent(postId))
       void request.then(post=>{if(post)selectOverlay({kind:'post',post});else notify('This post is unavailable.','error')})
         .catch(()=>notify('This post is unavailable.','error'))
@@ -1756,6 +1764,8 @@ export default function App(props:Props){
         const conversation=available.find(entry=>entry.id===target)
         if(conversation)openRoom(conversation)
         else notify('Conversation unavailable.','error')
+      }else if(target.startsWith('peek:')){
+        setPeekFocus(target.split(':')[1]);open('Peek')
       }else if(target.startsWith('story:')){
         const [,author,id]=target.split(':')
         const groups=await call<StoryGroup[]>('/stories')
@@ -2354,7 +2364,8 @@ export default function App(props:Props){
             </>}
           </View>
           {Platform.OS==='web'&&refreshing&&<RefreshIndicator reduced={reduced} color={theme.purple}/>}
-          <ScrollView key={page==='Chat'?'chat:'+room?.id:page==='Profile'?'profile:'+profile.id:page} ref={scroll} testID="main-scroll" style={{flex:1}} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+          {page==='Peek'&&<PeekScreen call={call} user={user} verified={verifiedBenefits} demo={demo} focusId={peekFocus} pickMedia={props.pickMedia} pickCamera={props.pickCamera} renderReel={props.renderReel} share={props.share} notify={notify} fail={fail} onProfile={showProfile}/>}
+          {page!=='Peek'&&<ScrollView key={page==='Chat'?'chat:'+room?.id:page==='Profile'?'profile:'+profile.id:page} ref={scroll} testID="main-scroll" style={{flex:1}} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
             refreshControl={Platform.OS==='web'?undefined:<RefreshControl refreshing={refreshing} onRefresh={()=>void refreshPage()} tintColor={theme.purple} colors={[theme.purple]}/>}
             onTouchStart={event=>{
               if(Platform.OS!=='web'||pageScroll.current>2)return
@@ -2387,7 +2398,7 @@ export default function App(props:Props){
               }else restorePageScroll()
             }}
             contentContainerStyle={{padding:desktop?20:13,gap:page==='Chat'?9:16,width:'100%',maxWidth:page==='Chat'?desktop?900:undefined:640,alignSelf:'center'}}>
-            <Motion key={page==='Chat'?'chat:'+room?.id:page} reduced={reduced} distance={page==='Chat'?5:8} style={stack}>{content[page]??<Suspense fallback={<LoadingScreen compact/>}><FeatureScreen key={page} page={page as ExtraPage} open={open} demo={demo} user={user} startQuiz={startQuiz} completed={completedLessons.length>0} wish={()=>selectOverlay({kind:'wish'})} wishes={wishes} incomingCall={()=>selectOverlay({kind:'call',video:false,person:people[0],ringing:true,incoming:true})}/></Suspense>}</Motion></ScrollView>
+            <Motion key={page==='Chat'?'chat:'+room?.id:page} reduced={reduced} distance={page==='Chat'?5:8} style={stack}>{content[page]??<Suspense fallback={<LoadingScreen compact/>}><FeatureScreen key={page} page={page as ExtraPage} open={open} demo={demo} user={user} startQuiz={startQuiz} completed={completedLessons.length>0} wish={()=>selectOverlay({kind:'wish'})} wishes={wishes} incomingCall={()=>selectOverlay({kind:'call',video:false,person:people[0],ringing:true,incoming:true})}/></Suspense>}</Motion></ScrollView>}
           {page==='Chat'&&awayFromEnd&&<View pointerEvents="box-none" style={{height:0,zIndex:5,alignItems:'center'}}>
             <Pressable accessibilityRole="button" accessibilityLabel={missedMessages?missedMessages+' new messages, jump to latest':'Jump to latest message'} onPress={()=>{stickToChatEnd.current=true;setMissedMessages(0);setAwayFromEnd(false);autoScrollUntil.current=Date.now()+700;scroll.current?.scrollToEnd({animated:!reduced})}}
               style={{position:'absolute',bottom:12,flexDirection:'row',alignItems:'center',gap:6,minHeight:40,paddingHorizontal:missedMessages?15:11,borderRadius:20,backgroundColor:theme.purple,shadowColor:'#000',shadowOpacity:.22,shadowRadius:8,shadowOffset:{width:0,height:3},elevation:5}}>
