@@ -11,5 +11,7 @@ export default function NativePeekVideo({uri,active,paused,muted,onError}:{uri:s
     const subscription=player.addListener('statusChange',({status})=>{if(status==='error')onError()})
     return ()=>subscription.remove()
   },[player,onError])
-  return <VideoView player={player} nativeControls={false} contentFit="cover" style={{width:'100%',height:'100%',backgroundColor:'#000'}}/>
+  // Android draws the default surface in its own window layer, which ignores the clipping of a scrolling list: videos bled into the
+  // Peeks above and below and over the buttons. A texture view is an ordinary view, so each video stays inside its own Peek.
+  return <VideoView player={player} nativeControls={false} contentFit="cover" surfaceType="textureView" style={{width:'100%',height:'100%',backgroundColor:'#000'}}/>
 }

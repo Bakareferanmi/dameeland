@@ -7,7 +7,7 @@ type Call=<T,>(path:string,options?:RequestInit)=>Promise<T>
 type Viewable={item:unknown;isViewable:boolean}
 type PeekMedia={name:string;uri:string;data:Blob|{uri:string;name:string;type:string};kind?:'image'|'video'|'audio';duration?:number}
 /** Full-bleed looping video. The web build uses a <video> element; the phone app passes its own player. */
-export type ReelPlayer=React.ComponentType<{uri:string;active:boolean;paused:boolean;muted:boolean;onError?:()=>void}>
+export type ReelPlayer=React.ComponentType<{uri:string;active:boolean;paused:boolean;muted:boolean;onError?:()=>void;onSoundBlocked?:()=>void}>
 type Props={
   call:Call; user:Person; verified:boolean; demo:boolean; focusId?:string
   pickMedia?:()=>Promise<PeekMedia|null>; pickCamera?:(options?:{maxDuration?:number})=>Promise<PeekMedia|null>
@@ -20,15 +20,17 @@ export const peekLink=(id:string)=>'https://dameen.app/?peek='+encodeURIComponen
 const reasonLabel:Record<PeekReportReason,string>={spam:'Spam or scam',inappropriate:'Inappropriate content',harassment:'Bullying or harassment',other:'Something else'}
 const count=(value:number)=>value>=1e6?(value/1e6).toFixed(1).replace(/\.0$/,'')+'M':value>=1e3?(value/1e3).toFixed(1).replace(/\.0$/,'')+'K':String(value)
 
-function WebReel({uri,active,paused,muted,onError}:React.ComponentProps<ReelPlayer>){
+function WebReel({uri,active,paused,muted,onError,onSoundBlocked}:React.ComponentProps<ReelPlayer>){
   const ref=useRef<HTMLVideoElement|null>(null)
+  const blockedRef=useRef(onSoundBlocked);blockedRef.current=onSoundBlocked
   useEffect(()=>{if(ref.current)ref.current.muted=muted},[muted])
   useEffect(()=>{
     const video=ref.current
     if(!video)return
     if(active&&!paused){
-      // A browser may refuse sound before the person has tapped anything. Fall back to muted playback rather than a frozen video.
-      void video.play().catch(()=>{if(!video.muted){video.muted=true;void video.play().catch(()=>{})}})
+      // A browser may refuse sound before the person has tapped anything (for example when a shared link opens straight on a Peek).
+      // Play muted rather than freezing, and tell the screen so it can say so and turn the sound on at the first tap.
+      void video.play().catch(()=>{if(!video.muted){video.muted=true;blockedRef.current?.();void video.play().catch(()=>{})}})
     }else{video.pause();if(!active)video.currentTime=0}
   },[active,paused])
   return React.createElement('video',{ref,src:uri,loop:true,playsInline:true,muted,preload:active?'auto':'metadata',onError,'aria-hidden':true,
@@ -182,9 +184,9 @@ function CreateSheet({call,verified,pickMedia,pickCamera,notify,fail,onClose,onP
   </Sheet>
 }
 
-function PeekItem({peek,height,active,near,paused,muted,own,Reel,onTap,onLike,onComments,onShare,onMore,onCreate,onProfile}:{
-  peek:Peek;height:number;active:boolean;near:boolean;paused:boolean;muted:boolean;own:boolean;Reel?:ReelPlayer
-  onTap:()=>void;onLike:()=>void;onComments:()=>void;onShare:()=>void;onMore:()=>void;onCreate:()=>void;onProfile?:()=>void
+function PeekItem({peek,height,active,near,paused,hold,muted,own,Reel,onTap,onLike,onComments,onShare,onMore,onCreate,onSoundBlocked,onProfile}:{
+  peek:Peek;height:number;active:boolean;near:boolean;paused:boolean;hold:boolean;muted:boolean;own:boolean;Reel?:ReelPlayer
+  onTap:()=>void;onLike:()=>void;onComments:()=>void;onShare:()=>void;onMore:()=>void;onCreate:()=>void;onSoundBlocked:()=>void;onProfile?:()=>void
 }){
   const [broken,setBroken]=useState(false)
   const Player=Platform.OS==='web'?WebReel:Reel
@@ -194,7 +196,8 @@ function PeekItem({peek,height,active,near,paused,muted,own,Reel,onTap,onLike,on
   </View>
   return <View accessibilityLabel={'Peek by '+displayHandle(peek.author)} style={{height,width:'100%',backgroundColor:'#000',overflow:'hidden'}}
     {...(Platform.OS==='web'?{dataSet:{peekItem:'true'}}:{})}>
-    {near&&Player&&!broken&&<Player uri={peek.video} active={active} paused={paused} muted={muted} onError={()=>setBroken(true)}/>}
+    {/* `paused` is the person's own tap. `hold` also stops the video while a sheet is open or the page is hidden, so sound never plays behind them. */}
+    {near&&Player&&!broken&&<Player uri={peek.video} active={active} paused={paused||hold} muted={muted} onError={()=>setBroken(true)} onSoundBlocked={onSoundBlocked}/>}
     {broken&&<View style={{...StyleFill,alignItems:'center',justifyContent:'center',padding:24}}><Copy color={white} center>This Peek couldn’t be played.</Copy></View>}
     {near&&!Player&&<View style={{...StyleFill,alignItems:'center',justifyContent:'center',padding:24}}><Copy color={white} center>Update the app to watch Peeks.</Copy></View>}
     <Pressable accessibilityRole="button" accessibilityLabel={paused?'Play Peek':'Pause Peek'} onPress={onTap} style={StyleFill}/>
@@ -233,9 +236,24 @@ export default function PeekScreen({call,user,verified,demo,focusId,pickMedia,pi
   const [height,setHeight]=useState(0)
   const [activeId,setActiveId]=useState<string|undefined>()
   const [paused,setPaused]=useState(false)
-  const [muted,setMuted]=useState(true)
+  // Sound is on whenever Peek opens. The button can switch it off for now, but that is not remembered, so the next visit has sound again.
+  const [muted,setMuted]=useState(false)
+  // Set when a browser refused to play with sound. The video plays muted, the button says so, and the next tap turns sound on.
+  const [soundBlocked,setSoundBlocked]=useState(false)
+  const [hidden,setHidden]=useState(false)
   const [sheet,setSheet]=useState<{kind:'comments'|'share'|'more';id:string}|{kind:'create'}|null>(null)
   const [attempt,setAttempt]=useState(0)
+  // With sound on, nothing should keep playing behind a sheet (comments, share, posting) or in a tab the person has left.
+  const hold=hidden||sheet!==null
+  useEffect(()=>{
+    if(Platform.OS!=='web')return
+    const update=()=>setHidden(document.visibilityState==='hidden')
+    update()
+    document.addEventListener('visibilitychange',update)
+    return ()=>document.removeEventListener('visibilitychange',update)
+  },[])
+  const soundBlockedByBrowser=useCallback(()=>{setMuted(true);setSoundBlocked(true)},[])
+  const turnSoundOn=()=>{setMuted(false);setSoundBlocked(false)}
 
   useEffect(()=>{
     if(demo)return
@@ -307,18 +325,18 @@ export default function PeekScreen({call,user,verified,demo,focusId,pickMedia,pi
       <Icon name="vid" size={38} color={white}/><Copy color={white} weight={800} size={20} center>No Peeks yet</Copy><Copy color="#D9CCFF" center>Be the first to post a short video.</Copy>
       <Button label="Post a Peek" leading="plus" onPress={()=>setSheet({kind:'create'})}/>
     </View>}
-    {status==='ready'&&items.length>0&&height>0&&<FlatList ref={list} data={items} keyExtractor={item=>item.id} extraData={[activeId,paused,muted,height]}
+    {status==='ready'&&items.length>0&&height>0&&<FlatList ref={list} data={items} keyExtractor={item=>item.id} extraData={[activeId,paused,muted,height,hold,soundBlocked]}
       pagingEnabled snapToInterval={height} snapToAlignment="start" decelerationRate="fast" disableIntervalMomentum showsVerticalScrollIndicator={false}
       getItemLayout={(_,index)=>({length:height,offset:height*index,index})} initialNumToRender={2} maxToRenderPerBatch={2} windowSize={3}
       onViewableItemsChanged={viewable} viewabilityConfig={viewConfig} onEndReached={loadMore} onEndReachedThreshold={1.5}
       onScrollToIndexFailed={info=>setTimeout(()=>list.current?.scrollToOffset({offset:info.index*height,animated:true}),60)}
       ListFooterComponent={more?<View style={{height,alignItems:'center',justifyContent:'center'}}><ActivityIndicator color={white}/></View>:undefined}
-      renderItem={({item,index})=><PeekItem peek={item} height={height} active={item.id===(activeId??items[0].id)} near={Math.abs(index-activeIndex)<=1} paused={paused} muted={muted} own={item.author.id===user.id} Reel={renderReel}
-        onTap={()=>setPaused(value=>!value)} onLike={()=>void toggleLike(item)} onComments={()=>setSheet({kind:'comments',id:item.id})} onShare={()=>setSheet({kind:'share',id:item.id})} onMore={()=>setSheet({kind:'more',id:item.id})} onCreate={()=>setSheet({kind:'create'})}
+      renderItem={({item,index})=><PeekItem peek={item} height={height} active={item.id===(activeId??items[0].id)} near={Math.abs(index-activeIndex)<=1} paused={paused} hold={hold} muted={muted} own={item.author.id===user.id} Reel={renderReel} onSoundBlocked={soundBlockedByBrowser}
+        onTap={()=>{if(soundBlocked)turnSoundOn();else setPaused(value=>!value)}} onLike={()=>void toggleLike(item)} onComments={()=>setSheet({kind:'comments',id:item.id})} onShare={()=>setSheet({kind:'share',id:item.id})} onMore={()=>setSheet({kind:'more',id:item.id})} onCreate={()=>setSheet({kind:'create'})}
         onProfile={onProfile?()=>onProfile(item.author):undefined}/>}/>}
     {status!=='loading'&&<View pointerEvents="box-none" style={{position:'absolute',left:10,right:10,top:10,...spread}}>
-      <Pressable accessibilityRole="button" accessibilityLabel={muted?'Turn sound on':'Turn sound off'} accessibilityState={{selected:!muted}} onPress={()=>setMuted(value=>!value)} style={{...row,gap:6,minHeight:40,paddingHorizontal:12,borderRadius:20,backgroundColor:shade}}>
-        <View style={{opacity:muted?.55:1}}><Icon name="speaker" color={white} size={18} strong={!muted}/></View><Copy color={white} size={12} weight={800}>{muted?'Sound off':'Sound on'}</Copy>
+      <Pressable accessibilityRole="button" accessibilityLabel={muted?'Turn sound on':'Turn sound off'} accessibilityState={{selected:!muted}} onPress={()=>{if(muted)turnSoundOn();else setMuted(true)}} style={{...row,gap:6,minHeight:40,paddingHorizontal:12,borderRadius:20,backgroundColor:shade}}>
+        <View style={{opacity:muted?.55:1}}><Icon name="speaker" color={white} size={18} strong={!muted}/></View><Copy color={white} size={12} weight={800}>{soundBlocked?'Tap for sound':muted?'Sound off':'Sound on'}</Copy>
       </Pressable>
     </View>}
     {sheet?.kind==='create'&&<CreateSheet call={call} verified={verified} pickMedia={pickMedia} pickCamera={pickCamera} notify={notify} fail={fail} onClose={()=>setSheet(null)}
