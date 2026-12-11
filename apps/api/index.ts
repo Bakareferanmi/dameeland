@@ -475,6 +475,13 @@ async function storedMedia(bucket:R2Bucket,id:string,cacheControl:string,request
   headers.set('Content-Length',String(object.size))
   return new Response(object.body,{headers})
 }
+// The Android installer lives in R2 under one fixed key, so the download link never expires and a new release is just a new upload.
+app.on(['GET','HEAD'],'/api/download/android',async c=>{
+  const object=await c.env.MEDIA.get('app/dameen.apk')
+  if(!object)return c.json({error:'The Android app is not available yet.'},404)
+  const headers=new Headers({'Content-Type':'application/vnd.android.package-archive','Content-Disposition':'attachment; filename="dameen.apk"','Content-Length':String(object.size),'Cache-Control':'public, max-age=300','X-Content-Type-Options':'nosniff'})
+  return new Response(c.req.method==='HEAD'?null:object.body,{headers})
+})
 app.get('/api/media/:id',async c=>{
   const id=c.req.param('id'),exp=c.req.query('exp'),sig=c.req.query('sig')
   if(exp!==undefined||sig!==undefined){
