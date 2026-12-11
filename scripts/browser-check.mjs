@@ -135,7 +135,7 @@ try{
   await button('Start mixed practice').click()
   await visible(text('Question 1 of 10'))
   await page.goBack()
-  await button('Play').click()
+  await button('Learn').click()
   await button('Play quiz').click()
   for (const answer of ['4','29','25']){
     await button(answer).click()
