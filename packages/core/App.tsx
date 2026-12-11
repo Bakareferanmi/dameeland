@@ -46,7 +46,7 @@ function ChatWhot({base,token,room,opponent}:{base:string;token:string;room:stri
 
 const sampleFollows:Record<string,string[]>={ada:['tobi','zee'],tobi:['ada','code'],zee:['ada','bello'],bello:['ada'],code:['tobi'],maths:['bello'],squad:['code']}
 
-type Page=ExtraPage|'Home'|'Learn'|'Explore'|'Play'|'Messages'|'Chat'|'Notifications'|'Profile'|'Settings'|'Quiz'|'Admin'|'Press'|'Practice'|'Peek'
+type Page=ExtraPage|'Home'|'Learn'|'Explore'|'Messages'|'Chat'|'Notifications'|'Profile'|'Settings'|'Quiz'|'Admin'|'Press'|'Practice'|'Peek'
 type Room={id:string;person:Person;lastActivity?:string;lastActivityAt?:string;streak?:ChatStreak;unreadCount?:number}
 type RoomPage={items:Room[];nextCursor:string|null}
 type MessagePage={items:Note[];nextCursor:string|null}
@@ -108,7 +108,8 @@ type Overlay={kind:'connections';list:FollowListKind;person:Person}|{kind:'comme
 // Dialogs need an accessible name so screen readers announce what opened.
 const overlayNames:Record<string,string>={connections:'People',comments:'Comments',share:'Share post',post:'Post',editPost:'Edit post',editMessage:'Edit message',article:'Article',story:'Story',photo:'Photo',create:'Create post',createGroup:'New group',groupSettings:'Group settings',wish:'Birthday wish',newStory:'New story',editProfile:'Edit profile',editUsername:'Change username',call:'Call'}
 type PageEntry={page:Page;profile:Person;room:Room|null;overlays:Overlay[];scrollY:number;lessonId:string;practiceTopic:PracticeTopic}
-const tabs:[Page,Glyph][]=[['Home','home'],['Learn','book'],['Peek','vid'],['Explore','search'],['Play','game']]
+// Two tabs each side of the centre "+" button, so it stays in the middle of the bar. Games and quizzes live inside Learn.
+const tabs:[Page,Glyph][]=[['Home','home'],['Learn','book'],['Peek','vid'],['Explore','search']]
 const localRooms=people.filter(p=>p.id in initialChats).map(person=>({id:person.id,person}))
 const storyPeople=[people[0],people[3],people[4],people[2],people[1]]
 const feedPageSize=20
@@ -2064,11 +2065,12 @@ export default function App(props:Props){
     {section(query?'Search results':'Suggested for you')}
     {searchError?<Empty title="Search unavailable" detail={searchError} action="Try again" onPress={()=>setRetry(n=>n+1)}/>:searching?<Loading/>:displayedPeople.length?displayedPeople.map(person=><Card key={person.id} style={spread}><Pressable accessibilityRole="button" accessibilityLabel={'Open '+displayHandle(person)+' profile'} onPress={()=>showProfile(person)} style={{...row,flex:1}}><Avatar person={person}/><View style={{flex:1}}><PersonName person={person}/><Copy color={theme.muted} size={12}>{person.detail}</Copy></View></Pressable><Button label={follows[person.id]?'Following':'followsViewer' in person&&person.followsViewer?'Follow back':'Follow'} variant={follows[person.id]?'secondary':'primary'} onPress={()=>void follow(person)}/></Card>):<Empty title="No results" detail={query?'Try a different name or clear the search.':'Classmates will appear here after they sign up.'}/>}
   </>
-  const learning=<Learning featured={featuredLesson} done={completedLessons} onLesson={openLesson} onPractice={openPractice} onTimer={()=>open('Study timer')} onProgress={()=>open('Progress')}/>
   const play=<>
+    {section('Play')}
     <FeatureCard glyph="trophy" title="Quiz Duel" description="Race through questions and win XP." action="Play quiz" onPress={startQuiz}/>
     <ScreenLinks items={ [['Games','game'],...(demo?[['Leaderboard','trophy'] as const,['Rewards','gift'] as const]:[])] } open={open}/>
   </>
+  const learning=<Learning featured={featuredLesson} done={completedLessons} onLesson={openLesson} onPractice={openPractice} onTimer={()=>open('Study timer')} onProgress={()=>open('Progress')} play={play}/>
   const roomList=rooms.filter(r=>inboxTab==='Chats'?!r.person.group:inboxTab==='Groups'?r.person.group:false)
   const groupChoices=groupPeople.filter(person=>(person.name+' '+displayHandle(person)).toLowerCase().includes(groupQuery.trim().toLowerCase()))
   const inbox=<>
@@ -2199,7 +2201,7 @@ export default function App(props:Props){
     setPosts(previous=>previous.map(post=>post.author.id===id?{...post,author:person}:post))
   }
   const content:Partial<Record<Page,React.ReactNode>>={
-    Home:home,Explore:explore,Learn:learning,Play:play,Messages:inbox,Chat:chat,Profile:profileContent,Settings:settings,
+    Home:home,Explore:explore,Learn:learning,Messages:inbox,Chat:chat,Profile:profileContent,Settings:settings,
     Lesson:<StudyLesson key={lessonId} id={lessonId} done={completedLessons.includes(lessonId)} onComplete={completeLesson}/>,
     Progress:<LearningProgress done={completedLessons} error={learningError} retry={()=>setLearningRetry(n=>n+1)} open={openLesson} practice={practiceStats} onPractice={openPractice}/>,
     Practice:<Practice key={practiceTopic} topic={practiceTopic} onSave={savePractice}/>,
