@@ -1404,25 +1404,48 @@ app.put('/api/peeks/:id/like',async c=>{
   const count=await db.prepare('SELECT COUNT(*) likes FROM peek_likes WHERE peek_id=?').bind(id).first<{likes:number}>()
   return c.json({likes:count?.likes??0,liked:active})
 })
-type PeekCommentRow=PublicAccount&{comment_id:string;body:string;created:number}
-const peekCommentView=(r:PeekCommentRow,url:string)=>({id:r.comment_id,author:person(r,url),body:r.body,createdAt:r.created,time:time(r.created)})
+app.put('/api/peeks/:id/comments/:commentId/like',async c=>{
+  const db=c.env.DB,me=c.get('user').id,commentId=c.req.param('commentId')
+  const active=(await readBody(c.req.raw))?.active
+  if(typeof active!=='boolean')return c.json({error:'Choose a reaction state.'},400)
+  const comment=await db.prepare('SELECT id FROM peek_comments WHERE id=? AND peek_id=?').bind(commentId,c.req.param('id')).first()
+  if(!comment)return c.json({error:'This comment is unavailable.'},404)
+  await db.prepare(active?'INSERT INTO peek_comment_likes(comment_id,user_id) VALUES (?,?) ON CONFLICT DO NOTHING':'DELETE FROM peek_comment_likes WHERE comment_id=? AND user_id=?').bind(commentId,me).run()
+  const count=await db.prepare('SELECT COUNT(*) likes FROM peek_comment_likes WHERE comment_id=?').bind(commentId).first<{likes:number}>()
+  return c.json({likes:count?.likes??0,liked:active})
+})
+type PeekCommentRow=PublicAccount&{comment_id:string;body:string;created:number;parent_id:string|null;reply_to:string|null;likes:number;liked:number}
+const peekCommentView=(r:PeekCommentRow,url:string)=>({
+  id:r.comment_id,author:person(r,url),body:r.body,createdAt:r.created,time:time(r.created),
+  parentId:r.parent_id??undefined,replyTo:r.reply_to??undefined,likes:r.likes,liked:Boolean(r.liked)
+})
 app.get('/api/peeks/:id/comments',async c=>{
-  const {results}=await c.env.DB.prepare(`SELECT ${accountColumns},x.id comment_id,x.body,x.created FROM peek_comments x JOIN users u ON u.id=x.author WHERE x.peek_id=? ORDER BY x.created ASC LIMIT 100`).bind(c.req.param('id')).all<PeekCommentRow>()
-  return c.json(results.map(row=>peekCommentView(row,c.req.url)))
+  const {results}=await c.env.DB.prepare(`SELECT ${accountColumns},x.id comment_id,x.body,x.created,x.parent_id,
+    COALESCE(target.username,target.name) reply_to,
+    (SELECT COUNT(*) FROM peek_comment_likes l WHERE l.comment_id=x.id) likes,
+    EXISTS(SELECT 1 FROM peek_comment_likes l WHERE l.comment_id=x.id AND l.user_id=?) liked
+    FROM peek_comments x JOIN users u ON u.id=x.author
+    LEFT JOIN peek_comments parent ON parent.id=x.parent_id LEFT JOIN users target ON target.id=parent.author
+    WHERE x.peek_id=? ORDER BY x.created DESC,x.rowid DESC LIMIT 100`).bind(c.get('user').id,c.req.param('id')).all<PeekCommentRow>()
+  return c.json(results.reverse().map(row=>peekCommentView(row,c.req.url)))
 })
 app.post('/api/peeks/:id/comments',async c=>{
   const id=c.req.param('id'),user=c.get('user'),db=c.env.DB
-  const body=clean((await readBody(c.req.raw))?.body,500)
+  const input=await readBody(c.req.raw),body=clean(input?.body,500)
+  const parentId=clean(input?.parentId,100)
+  if(input?.parentId!==undefined&&!parentId)return c.json({error:'Choose a comment to reply to.'},400)
   if(!body)return c.json({error:'Write a comment first.'},400)
   const peek=await db.prepare('SELECT author FROM peeks WHERE id=?').bind(id).first<{author:string}>()
   if(!peek)return c.json({error:'This Peek is unavailable.'},404)
   const commentId=crypto.randomUUID(),created=now()
-  await db.prepare('INSERT INTO peek_comments(id,peek_id,author,body,created) VALUES (?,?,?,?,?)').bind(commentId,id,user.id,body,created).run()
+  const parent=parentId?await db.prepare('SELECT COALESCE(u.username,u.name) handle FROM peek_comments x JOIN users u ON u.id=x.author WHERE x.id=? AND x.peek_id=?').bind(parentId,id).first<{handle:string}>():null
+  if(parentId&&!parent)return c.json({error:'This comment is unavailable.'},404)
+  await db.prepare('INSERT INTO peek_comments(id,peek_id,author,body,created,parent_id) VALUES (?,?,?,?,?,?)').bind(commentId,id,user.id,body,created,parentId||null).run()
   c.executionCtx.waitUntil((async()=>{
     await createNotification(c.env,c.executionCtx,db,peek.author,user.id,'comment','peek:'+id,'commented on your Peek','peek:'+id+':comment:'+commentId)
     for(const other of await mentionedUsers(db,body,[user.id,peek.author]))await createNotification(c.env,c.executionCtx,db,other,user.id,'comment','peek:'+id,'mentioned you in a comment','peek:'+id+':comment:'+commentId)
   })().catch(error=>console.error('peek comment notifications failed',error)))
-  return c.json(peekCommentView({...user,comment_id:commentId,body,created},c.req.url),201)
+  return c.json(peekCommentView({...user,comment_id:commentId,body,created,parent_id:parentId||null,reply_to:parent?.handle??null,likes:0,liked:0},c.req.url),201)
 })
 app.delete('/api/peeks/:id/comments/:commentId',async c=>{
   const {id,commentId}=c.req.param(),user=c.get('user')

@@ -93,13 +93,29 @@ test('likes and comments count, and only the right people can remove comments',a
 
   await request('/peeks/'+peek.id+'/comments',{token:fan.token,method:'POST',body:{body:'   '},status:400})
   const first=await request('/peeks/'+peek.id+'/comments',{token:fan.token,method:'POST',body:{body:'so good'},status:201})
-  const second=await request('/peeks/'+peek.id+'/comments',{token:bystander.token,method:'POST',body:{body:'agreed'},status:201})
+  const second=await request('/peeks/'+peek.id+'/comments',{token:bystander.token,method:'POST',body:{body:'agreed',parentId:first.id},status:201})
   assert.equal(first.author.id,fan.user.id)
+  assert.equal(second.parentId,first.id)
+  const path='/peeks/'+peek.id+'/comments'
+  const like={token:author.token,method:'PUT',body:{active:true}}
+  const action=path+'/'+first.id+'/like'
+  assert.deepEqual(await request(action,like),{likes:1,liked:true})
+  assert.deepEqual(await request(action,like),{likes:1,liked:true})
+  assert.equal((await request(path,{token:fan.token}))[0].liked,false)
+  const other=await post(fan.token,{caption:'another Peek'})
+  const unrelated='/peeks/'+other.id+'/comments'
+  await request(unrelated+'/'+first.id+'/like',{...like,status:404})
+  await request(unrelated,{token:author.token,method:'POST',body:{body:'wrong Peek',parentId:first.id},status:404})
   const list=await request('/peeks/'+peek.id+'/comments',{token:author.token})
+  assert.equal(list[0].liked,true)
+  assert.equal(list[0].likes,1)
+  assert.equal(list[1].parentId,first.id)
+  assert.deepEqual(await request(action,{...like,body:{active:false}}),{likes:0,liked:false})
   assert.deepEqual(list.map(item=>item.body),['so good','agreed'])
   assert.equal((await request('/peeks/'+peek.id,{token:author.token})).comments,2)
   await request('/peeks/'+peek.id+'/comments/'+first.id,{token:bystander.token,method:'DELETE',status:404})
   await request('/peeks/'+peek.id+'/comments/'+first.id,{token:fan.token,method:'DELETE'})
+  assert.equal((await request(path,{token:fan.token}))[0].parentId,undefined)
   await request('/peeks/'+peek.id+'/comments/'+second.id,{token:author.token,method:'DELETE'})
   assert.equal((await request('/peeks/'+peek.id+'/comments',{token:author.token})).length,0)
   const told=JSON.stringify(await request('/notifications',{token:author.token}))

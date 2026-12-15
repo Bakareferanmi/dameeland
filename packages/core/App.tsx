@@ -305,9 +305,9 @@ function PreviewMedia({kind}:{kind:'image'|'video'}){
     </View>
   </View>
 }
-function LazyImage({uri,alt,style,eager=false}:{uri:string;alt:string;style:object;eager?:boolean}){
+function LazyImage({uri,alt,style,eager=false,fit="cover"}:{uri:string;alt:string;style:object;eager?:boolean;fit?:"contain"|"cover"}){
   if(Platform.OS==='web')return React.createElement('img',{src:uri,alt,loading:eager?'eager':'lazy',decoding:eager?'sync':'async',style})
-  return <Image accessibilityLabel={alt} source={{uri}} resizeMode="cover" style={style}/>
+  return <Image accessibilityLabel={alt} source={{uri}} resizeMode={fit} style={style}/>
 }
 function OnceViewer({media,retry}:{media:{kind:'image'|'video';url:string};retry:()=>Promise<void>}){
   const {renderVideo:NativeVideo}=useDesign()
@@ -340,7 +340,7 @@ function UploadedMedia({post,eager=false}:{post:Post;eager?:boolean}){
   if(post.kind==='video'&&Platform.OS==='web')return React.createElement('video',{src:post.media,controls:true,playsInline:true,preload:'metadata',style:{width:'100%',maxHeight:360,borderRadius:14,backgroundColor:theme.chip}})
   if(post.kind==='video'&&NativeVideo)return <NativeVideo key={post.media} uri={post.media}/>
   if(post.kind==='video')return <View style={{height:210,borderRadius:14,backgroundColor:'#120D1F',alignItems:'center',justifyContent:'center',gap:10}}><IconTile name="play" size={48} color={lime} background="#FFFFFF19"/><Copy color="#fff" weight={800}>VIDEO</Copy></View>
-  return <ImageViewer uri={post.media} label="post photo" style={{width:'100%'}}><LazyImage eager={eager} uri={post.media} alt="Post attachment" style={{width:'100%',height:195,borderRadius:14,backgroundColor:theme.chip,objectFit:'cover'}}/></ImageViewer>
+  return <ImageViewer uri={post.media} label="post photo" style={{width:'100%'}}><LazyImage fit="contain" eager={eager} uri={post.media} alt="Post attachment" style={{width:'100%',height:Platform.OS==="web"?"auto":340,maxHeight:520,borderRadius:14,backgroundColor:theme.chip,objectFit:'contain'}}/></ImageViewer>
 }
 
 // First name for the shared-post header. Titles such as Mr or Dr are skipped so "Mr. Bello" reads as Bello.

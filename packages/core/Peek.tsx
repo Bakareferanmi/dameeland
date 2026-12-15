@@ -1,3 +1,4 @@
+import {CommentAction} from './Comments'
 import React,{useCallback,useEffect,useRef,useState} from 'react'
 import {ActivityIndicator,FlatList,Modal,Platform,Pressable,ScrollView,View} from 'react-native'
 import {peekCaptionMax,peekReportReasons,peekVideoLimit,verifiedPeekVideoLimit,type Peek,type PeekComment,type PeekPage,type PeekReportReason,type Person} from './index'
@@ -52,6 +53,8 @@ function CommentsSheet({peek,me,call,fail,onClose,onCount}:{peek:Peek;me:Person;
   const {theme}=useDesign()
   const callRef=useRef(call);callRef.current=call
   const failRef=useRef(fail);failRef.current=fail
+  const [reply,setReply]=useState<PeekComment|null>(null)
+  const [pending,setPending]=useState<Set<string>>(new Set())
   const [items,setItems]=useState<PeekComment[]|null>(null)
   const [draft,setDraft]=useState('')
   const [busy,setBusy]=useState(false)
@@ -62,31 +65,54 @@ function CommentsSheet({peek,me,call,fail,onClose,onCount}:{peek:Peek;me:Person;
   },[peek.id])
   const post=async()=>{
     const body=draft.trim()
-    if(!body||busy)return
+    if(!body||busy||!items)return
     setBusy(true)
     try{
-      const saved=await call<PeekComment>('/peeks/'+peek.id+'/comments',{method:'POST',body:JSON.stringify({body})})
-      setItems(list=>[...(list??[]),saved]);setDraft('');onCount(1)
+      const saved=await call<PeekComment>('/peeks/'+peek.id+'/comments',{method:'POST',body:JSON.stringify({body,parentId:reply?.id})})
+      setItems(list=>[...(list??[]),saved]);setDraft('');setReply(null);onCount(1)
     }catch(error){fail(error)}finally{setBusy(false)}
   }
+  const like=async(item:PeekComment)=>{
+    if(pending.has(item.id))return
+    setPending(ids=>new Set(ids).add(item.id))
+    try{
+      const result=await call<{likes:number;liked:boolean}>('/peeks/'+peek.id+'/comments/'+item.id+'/like',{method:'PUT',body:JSON.stringify({active:!item.liked})})
+      setItems(list=>list?.map(entry=>entry.id===item.id?{...entry,...result}:entry)??null)
+    }catch(error){fail(error)}
+    finally{setPending(ids=>{const next=new Set(ids);next.delete(item.id);return next})}
+  }
   const remove=async(item:PeekComment)=>{
-    try{await call('/peeks/'+peek.id+'/comments/'+item.id,{method:'DELETE'});setItems(list=>(list??[]).filter(entry=>entry.id!==item.id));onCount(-1)}
+    try{
+      await call('/peeks/'+peek.id+'/comments/'+item.id,{method:'DELETE'})
+      setItems(list=>(list??[]).filter(entry=>entry.id!==item.id).map(entry=>entry.parentId===item.id?{...entry,parentId:undefined,replyTo:undefined}:entry))
+      setReply(current=>current?.id===item.id?null:current)
+      onCount(-1)
+    }
     catch(error){fail(error)}
   }
   return <Sheet title="Comments" onClose={onClose}>
     {items===null?<ActivityIndicator color={theme.purple}/>:items.length===0?<Copy color={theme.muted}>No comments yet. Be the first.</Copy>
       :<ScrollView style={{maxHeight:340}} keyboardShouldPersistTaps="handled" contentContainerStyle={{gap:14}}>
-        {items.map(item=><View key={item.id} style={{...row,alignItems:'flex-start'}}>
+        {items.map(item=><View key={item.id} style={{...row,alignItems:'flex-start',marginLeft:item.parentId?24:0}}>
           <Avatar person={item.author} size={34}/>
           <View style={{flex:1,minWidth:0,gap:2}}>
             <Copy size={12} weight={800}>{displayHandle(item.author)}</Copy>
+            {item.replyTo&&<Copy size={12} color={theme.muted}>Replying to {item.replyTo}</Copy>}
             <LinkedText>{item.body}</LinkedText>
-            {(item.author.id===me.id||peek.author.id===me.id)&&<Pressable accessibilityRole="button" accessibilityLabel={'Delete comment by '+displayHandle(item.author)} onPress={()=>void remove(item)} style={{minHeight:32,justifyContent:'center'}}><Copy size={12} weight={700} color={theme.muted}>Delete</Copy></Pressable>}
+            <View style={{...row,gap:2,marginLeft:-10,flexWrap:'wrap'}}>
+              <CommentAction icon={item.liked?'heartOn':'heart'} label={item.liked?'Unlike comment':'Like comment'} count={item.likes} active={item.liked} pressed={item.liked} disabled={pending.has(item.id)} onPress={()=>void like(item)}/>
+              <CommentAction icon="cm" label={'Reply to '+displayHandle(item.author)} text="Reply" disabled={busy} onPress={()=>setReply(item)}/>
+              {(item.author.id===me.id||peek.author.id===me.id)&&<Pressable accessibilityRole="button" accessibilityLabel={'Delete comment by '+displayHandle(item.author)} onPress={()=>void remove(item)} style={{minHeight:32,justifyContent:'center'}}><Copy size={12} weight={700} color={theme.muted}>Delete</Copy></Pressable>}
+            </View>
           </View>
         </View>)}
       </ScrollView>}
-    <Field label="Add a comment" value={draft} onChangeText={setDraft} maxLength={500} placeholder="Say something nice" returnKeyType="send" onSubmitEditing={()=>void post()}/>
-    <Button label={busy?'Posting…':'Post comment'} disabled={busy||!draft.trim()} onPress={()=>void post()}/>
+    {reply&&<View style={spread}>
+      <Copy size={13} color={theme.purple}>Replying to {displayHandle(reply.author)}</Copy>
+      <Pressable accessibilityRole="button" disabled={busy} onPress={()=>setReply(null)} style={{padding:8}}><Copy>Cancel reply</Copy></Pressable>
+    </View>}
+    <Field label={reply?'Add a reply':'Add a comment'} value={draft} onChangeText={setDraft} maxLength={500} placeholder="Say something nice" returnKeyType="send" onSubmitEditing={()=>void post()}/>
+    <Button label={busy?'Posting…':reply?'Post reply':'Post comment'} disabled={busy||!items||!draft.trim()} onPress={()=>void post()}/>
   </Sheet>
 }
 
@@ -187,9 +213,10 @@ function PeekItem({peek,height,active,near,paused,muted,own,Reel,onTap,onLike,on
   onTap:()=>void;onLike:()=>void;onComments:()=>void;onShare:()=>void;onMore:()=>void;onCreate:()=>void;onProfile?:()=>void
 }){
   const [broken,setBroken]=useState(false)
+  const {theme}=useDesign()
   const Player=Platform.OS==='web'?WebReel:Reel
   const rail=(name:'heart'|'heartOn'|'cm'|'sh',label:string,onPress:()=>void,value?:number,on=false)=><View style={{alignItems:'center'}}>
-    <IconButton name={on?'heartOn':name} label={label} onPress={onPress} tint={on?'#FF5C7A':white} size={28}/>
+    <IconButton name={on?'heartOn':name} label={label} onPress={onPress} tint={on?theme.purple:white} size={28}/>
     {value!==undefined&&<Copy size={12} weight={800} color={white}>{count(value)}</Copy>}
   </View>
   return <View accessibilityLabel={'Peek by '+displayHandle(peek.author)} style={{height,width:'100%',backgroundColor:'#000',overflow:'hidden'}}
