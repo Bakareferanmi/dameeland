@@ -10,7 +10,7 @@ function xml(root: 'sitemapindex' | 'urlset', entry: 'sitemap' | 'url', paths: s
 }
 
 export async function searchSitemap(db: D1Database, section?: string) {
-  if (section === 'site') return xml('urlset', 'url', ['/', '/about/'])
+  if (section === 'site') return xml('urlset', 'url', ['/', '/about/', '/privacy/', '/terms/', '/delete-account/'])
 
   if (section === undefined) {
     const total = await db.prepare(`SELECT

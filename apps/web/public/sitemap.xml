@@ -2,4 +2,7 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url><loc>https://dameen.app/</loc></url>
   <url><loc>https://dameen.app/about/</loc></url>
+  <url><loc>https://dameen.app/privacy/</loc></url>
+  <url><loc>https://dameen.app/terms/</loc></url>
+  <url><loc>https://dameen.app/delete-account/</loc></url>
 </urlset>
