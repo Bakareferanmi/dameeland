@@ -26,9 +26,8 @@ function CommentMedia({attachment,renderGif:Gif}:{attachment:CommentAttachment;r
       style={{width:200,maxWidth:'100%',height:136,borderRadius:12,backgroundColor:theme.chip}}/>
   </ImageViewer>
 }
-const likeRed='#E64661'
 /** Compact comment action: Like pops when it turns on, both press down slightly. Motion is skipped under reduced motion. */
-function CommentAction({icon,label,text,count,active,pressed,disabled,onPress}:{icon:Glyph;label:string;text?:string;count?:number;active?:boolean;pressed?:boolean;disabled?:boolean;onPress:()=>void}){
+export function CommentAction({icon,label,text,count,active,pressed,disabled,onPress}:{icon:Glyph;label:string;text?:string;count?:number;active?:boolean;pressed?:boolean;disabled?:boolean;onPress:()=>void}){
   const {theme,reduced}=useDesign()
   const press=useRef(new Animated.Value(1)).current
   const pop=useRef(new Animated.Value(1)).current
@@ -41,14 +40,14 @@ function CommentAction({icon,label,text,count,active,pressed,disabled,onPress}:{
     Animated.sequence([Animated.timing(pop,{toValue:1.3,duration:110,useNativeDriver:native,isInteraction:false}),Animated.spring(pop,{toValue:1,friction:5,tension:220,useNativeDriver:native,isInteraction:false})]).start()
   },[active,reduced,pop,native])
   const squeeze=(toValue:number)=>{if(!reduced&&!disabled)Animated.timing(press,{toValue,duration:toValue===1?150:90,useNativeDriver:native,isInteraction:false}).start()}
-  const color=active?likeRed:theme.muted
+  const color=active?theme.purple:theme.muted
   const aria=pressed===undefined?{}:{'aria-pressed':pressed}
   return <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled} onPress={onPress} onPressIn={()=>squeeze(.94)} onPressOut={()=>squeeze(1)} hitSlop={{top:4,bottom:4}} {...aria}
     style={({hovered,pressed:down}:{hovered?:boolean;pressed:boolean})=>({...row,gap:5,minHeight:36,paddingHorizontal:10,borderRadius:18,backgroundColor:down||hovered?theme.chip:'transparent',opacity:disabled?.5:1})}>
     <Animated.View style={{...row,gap:5,transform:[{scale:press}]}}>
       <Animated.View style={{transform:[{scale:pop}]}}><Icon name={icon} size={17} color={color} strong={active}/></Animated.View>
-      {text&&<Copy size={12} weight={700} color={active?theme.ink:theme.muted}>{text}</Copy>}
-      {count!==undefined&&<View style={{minWidth:10}}><Copy size={12} weight={700} color={active?theme.ink:theme.muted}>{count||''}</Copy></View>}
+      {text&&<Copy size={12} weight={700} color={color}>{text}</Copy>}
+      {count!==undefined&&<View style={{minWidth:10}}><Copy size={12} weight={700} color={color}>{count||''}</Copy></View>}
     </Animated.View>
   </Pressable>
 }
