@@ -266,67 +266,234 @@ export function useRoomCall(media:CallMedia|undefined,roomKey:string|undefined,s
 
 const callLabels={incoming:'Incoming call',preparing:'Starting call…',calling:'Calling…',ringing:'Ringing…',connecting:'Connecting…',connected:'Connected'}
 const formatDuration=(seconds:number)=>`${String(Math.floor(seconds/3600)).padStart(2,'0')}:${String(Math.floor(seconds%3600/60)).padStart(2,'0')}:${String(seconds%60).padStart(2,'0')}`
-function CallControl({label,glyph,onPress,danger=false,active=false}:{label:string;glyph:Glyph;onPress:()=>void;danger?:boolean;active?:boolean}){
-  return <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={{alignItems:'center',gap:8,minWidth:68,minHeight:78}}>
-    <View style={{width:56,height:56,borderRadius:28,alignItems:'center',justifyContent:'center',backgroundColor:danger?'#E64661':active?'#FFFFFF':'#FFFFFF27'}}>
-      <Icon name={glyph} color={active?'#24133F':'#FFFFFF'} size={25}/>
-    </View>
-    <Copy color="#FFFFFF" size={12}>{label}</Copy>
-  </Pressable>
-}
-export function RoomCall({person,media,call,accept,end,switchCamera,canSwitchCamera}:{person:Person;media:CallMedia;call:ActiveCall;accept:()=>void;end:()=>void;switchCamera:()=>void;canSwitchCamera:boolean}){
-  const [muted,setMuted]=useState(false)
-  const [cameraOff,setCameraOff]=useState(false)
-  const [audioRoute,setAudioRoute]=useState<'phone'|'speaker'|'bluetooth'>(call.video?'speaker':'phone')
-  const [tick,setTick]=useState(0)
-  const {reduced}=useDesign()
-  const {width}=useWindowDimensions()
-  const wave=useRef(new Animated.Value(1)).current
-  const avatarSize=134
-  const frameRadius=(person.role==='tech'?avatarSize*.28:avatarSize/2)+10
-  useEffect(()=>{
-    if(reduced||call.video||call.state!=='connected'){wave.setValue(1);return}
-    const animation=Animated.loop(Animated.sequence([Animated.timing(wave,{toValue:1.14,duration:650,useNativeDriver:Platform.OS!=='web',isInteraction:false}),Animated.timing(wave,{toValue:1,duration:650,useNativeDriver:Platform.OS!=='web',isInteraction:false})]))
-    animation.start();return ()=>animation.stop()
-  },[call.state,call.video,reduced,wave])
-  useEffect(()=>{
-    if(call.state!=='connected')return
-    const interval=setInterval(()=>setTick(value=>value+1),1000)
-    return ()=>clearInterval(interval)
-  },[call.state])
-  const Surface=media.Surface
-  const videoSurface=call.video&&(call.remote??call.local)
-  const duration=call.connectedAt?formatDuration(Math.max(0,Math.floor((Date.now()-call.connectedAt)/1000))):undefined
-  void tick
-  const chooseAudioRoute=async(route:'phone'|'speaker'|'bluetooth')=>{
-    if(!media.setAudioRoute)return
-    try{await media.setAudioRoute(route);setAudioRoute(route)}catch{/* The requested device may not be connected. */}
-  }
-  return <View accessibilityLabel={call.video?'Video call screen':'Voice call screen'} style={{flex:1,backgroundColor:'#130D25',overflow:'hidden'}}>
-    {!call.video&&call.remote&&<Surface stream={call.remote} video={false}/>}
-    {videoSurface&&<View style={{position:'absolute',inset:0}}><Surface stream={videoSurface} video full local={!call.remote}/></View>}
-    {call.video&&call.remote&&call.local&&<View style={{position:'absolute',top:24,right:18,width:Math.min(128,width*.27),height:174,borderWidth:2,borderColor:'#FFFFFF88',borderRadius:18,overflow:'hidden',backgroundColor:'#211B32'}}><Surface stream={call.local} video full local/></View>}
-    {!videoSurface&&<View style={{flex:1,alignItems:'center',justifyContent:'center',gap:25}}>
-      <Animated.View style={{padding:8,borderRadius:frameRadius,borderWidth:2,borderColor:'#C8F53F',transform:[{scale:wave}]}}><Avatar person={person} size={avatarSize}/></Animated.View>
-      <Copy color="#FFFFFF" size={31} weight={800} center>{displayHandle(person)}</Copy>
-      <Copy color="#D3C7E8" size={16} center>{call.video?'Video call':'Voice call'}</Copy>
-    </View>}
-    <View style={{position:videoSurface?'absolute':'relative',top:videoSurface?0:undefined,left:0,right:0,paddingHorizontal:24,paddingTop:videoSurface?26:8,paddingBottom:16,backgroundColor:videoSurface?'#130D2577':'transparent',alignItems:videoSurface?'flex-start':'center',gap:5}}>
-      {videoSurface&&<Copy color="#FFFFFF" size={24} weight={800}>{displayHandle(person)}</Copy>}
-      <Copy color="#E7DDF6" size={14} weight={700}>{call.state==='connected'?duration:callLabels[call.state]}</Copy>
-    </View>
-    <View style={{marginTop:'auto',paddingHorizontal:20,paddingTop:24,paddingBottom:32,backgroundColor:videoSurface?'#130D25CC':'#201737',borderTopLeftRadius:28,borderTopRightRadius:28,gap:22}}>
-      <View style={{...row,justifyContent:'space-around',flexWrap:'wrap'}}>
-        {call.local&&<CallControl label={muted?'Unmute':'Mute'} glyph={muted?'micOff':'mic'} active={muted} onPress={()=>{call.local?.getAudioTracks().forEach(track=>{track.enabled=muted});setMuted(!muted)}}/>}
-        {call.local&&call.video&&<CallControl label={cameraOff?'Camera on':'Camera off'} glyph={cameraOff?'vidOff':'vid'} active={cameraOff} onPress={()=>{call.local?.getVideoTracks().forEach(track=>{track.enabled=cameraOff});setCameraOff(!cameraOff)}}/>}
-        {call.local&&call.video&&canSwitchCamera&&<CallControl label="Switch camera" glyph="rp" onPress={switchCamera}/>} 
-        {call.local&&media.setAudioRoute&&<CallControl label="Phone" glyph="ph" active={audioRoute==='phone'} onPress={()=>void chooseAudioRoute('phone')}/>}
-        {call.local&&media.setAudioRoute&&<CallControl label="Speaker" glyph="speaker" active={audioRoute==='speaker'} onPress={()=>void chooseAudioRoute('speaker')}/>}
-        {call.local&&media.setAudioRoute&&<CallControl label="Bluetooth" glyph="bluetooth" active={audioRoute==='bluetooth'} onPress={()=>void chooseAudioRoute('bluetooth')}/>}
-        {call.state==='incoming'&&<CallControl label="Accept call" glyph="ph" active onPress={accept}/>}
-        <CallControl label={call.state==='incoming'?'Decline call':'End call'} glyph="hangup" danger onPress={end}/>
+const webCallStyle = Platform.OS === 'web'
+
+function CallControl({ label, glyph, onPress, danger = false, active = false }: {
+  label: string
+  glyph: Glyph
+  onPress: () => void
+  danger?: boolean
+  active?: boolean
+}) {
+  const backgroundColor = danger
+    ? (webCallStyle ? '#C62E4B' : '#E64661')
+    : webCallStyle && label === 'Accept call'
+      ? '#97EAC3'
+      : active ? '#FFFFFF' : '#FFFFFF27'
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPress={onPress}
+      style={{ alignItems: 'center', gap: 8, minWidth: 68, minHeight: 78 }}
+    >
+      <View style={{
+        width: 56,
+        height: 56,
+        borderRadius: 28,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor,
+        ...(webCallStyle && { borderWidth: 1, borderColor: '#FFFFFF33' }),
+      }}>
+        <Icon name={glyph} color={active ? '#24133F' : '#FFFFFF'} size={25} />
       </View>
-    </View>
-  </View>
+      <Copy color="#FFFFFF" size={12}>{label}</Copy>
+    </Pressable>
+  )
 }
 
+export function RoomCall({
+  person, media, call, accept, end, switchCamera, canSwitchCamera,
+}: {
+  person: Person
+  media: CallMedia
+  call: ActiveCall
+  accept: () => void
+  end: () => void
+  switchCamera: () => void
+  canSwitchCamera: boolean
+}) {
+  const [muted, setMuted] = useState(false)
+  const [cameraOff, setCameraOff] = useState(false)
+  const [audioRoute, setAudioRoute] = useState<'phone' | 'speaker' | 'bluetooth'>(
+    call.video ? 'speaker' : 'phone',
+  )
+  const [, setTick] = useState(0)
+  const { reduced } = useDesign()
+  const { width } = useWindowDimensions()
+  const wave = useRef(new Animated.Value(1)).current
+  const avatarSize = webCallStyle && width < 420 ? 104 : 134
+  const frameRadius = (person.role === 'tech' ? avatarSize * .28 : avatarSize / 2) + 10
+
+  useEffect(() => {
+    if (reduced || call.video || call.state !== 'connected') {
+      wave.setValue(1)
+      return
+    }
+
+    const animation = Animated.loop(Animated.sequence([
+      Animated.timing(wave, {
+        toValue: 1.14,
+        duration: 650,
+        useNativeDriver: Platform.OS !== 'web',
+        isInteraction: false,
+      }),
+      Animated.timing(wave, {
+        toValue: 1,
+        duration: 650,
+        useNativeDriver: Platform.OS !== 'web',
+        isInteraction: false,
+      }),
+    ]))
+    animation.start()
+    return () => animation.stop()
+  }, [call.state, call.video, reduced, wave])
+
+  useEffect(() => {
+    if (call.state !== 'connected') return
+    const interval = setInterval(() => setTick(value => value + 1), 1000)
+    return () => clearInterval(interval)
+  }, [call.state])
+
+  const Surface = media.Surface
+  const videoSurface = call.video && (call.remote ?? call.local)
+  const duration = call.connectedAt
+    ? formatDuration(Math.max(0, Math.floor((Date.now() - call.connectedAt) / 1000)))
+    : undefined
+
+  const chooseAudioRoute = async (route: 'phone' | 'speaker' | 'bluetooth') => {
+    if (!media.setAudioRoute) return
+    try {
+      await media.setAudioRoute(route)
+      setAudioRoute(route)
+    } catch {
+      // The requested device may not be connected.
+    }
+  }
+
+  return (
+    <View
+      accessibilityLabel={call.video ? 'Video call screen' : 'Voice call screen'}
+      style={{ flex: 1, backgroundColor: webCallStyle ? '#11192C' : '#130D25', overflow: 'hidden' }}
+    >
+      {!call.video && call.remote && <Surface stream={call.remote} video={false} />}
+
+      {videoSurface && (
+        <View style={{ position: 'absolute', inset: 0 }}>
+          <Surface stream={videoSurface} video full local={!call.remote} />
+        </View>
+      )}
+
+      {call.video && call.remote && call.local && (
+        <View style={{
+          position: 'absolute',
+          top: webCallStyle ? 88 : 24,
+          right: 18,
+          width: Math.min(128, width * .27),
+          height: 174,
+          borderWidth: 2,
+          borderColor: webCallStyle ? '#FFFFFF55' : '#FFFFFF88',
+          borderRadius: 18,
+          overflow: 'hidden',
+          backgroundColor: '#211B32',
+        }}>
+          <Surface stream={call.local} video full local />
+        </View>
+      )}
+      {!videoSurface && (
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 25 }}>
+          <Animated.View style={{
+            padding: 8,
+            borderRadius: frameRadius,
+            borderWidth: 2,
+            borderColor: webCallStyle ? '#A8B8FF' : '#C8F53F',
+            transform: [{ scale: wave }],
+          }}>
+            <Avatar person={person} size={avatarSize} />
+          </Animated.View>
+          <Copy color="#FFFFFF" size={31} weight={800} center>{displayHandle(person)}</Copy>
+          <Copy color={webCallStyle ? '#BFCCE8' : '#D3C7E8'} size={16} center>
+            {call.video ? 'Video call' : 'Voice call'}
+          </Copy>
+        </View>
+      )}
+      <View style={{
+        position: videoSurface ? 'absolute' : 'relative',
+        top: videoSurface ? 0 : undefined,
+        left: 0,
+        right: 0,
+        paddingHorizontal: 24,
+        paddingTop: videoSurface ? 26 : 8,
+        paddingBottom: 16,
+        backgroundColor: videoSurface ? (webCallStyle ? '#10172BD9' : '#130D2577') : 'transparent',
+        alignItems: videoSurface ? 'flex-start' : 'center',
+        gap: 5,
+      }}>
+        {videoSurface && <Copy color="#FFFFFF" size={24} weight={800}>{displayHandle(person)}</Copy>}
+        <Copy color="#E7DDF6" size={14} weight={700}>
+          {call.state === 'connected' ? duration : callLabels[call.state]}
+        </Copy>
+      </View>
+      <View style={{
+        marginTop: 'auto',
+        paddingHorizontal: 20,
+        paddingTop: 24,
+        paddingBottom: 32,
+        backgroundColor: videoSurface
+          ? (webCallStyle ? '#10172BE8' : '#130D25CC')
+          : (webCallStyle ? '#1D2943' : '#201737'),
+        borderTopLeftRadius: 28,
+        borderTopRightRadius: 28,
+        gap: 22,
+        ...(webCallStyle && {
+          alignSelf: 'center',
+          width: '94%',
+          maxWidth: 640,
+          marginBottom: 16,
+          borderRadius: 28,
+          borderWidth: 1,
+          borderColor: '#FFFFFF33',
+          paddingHorizontal: 12,
+          paddingTop: 16,
+          paddingBottom: 8,
+        }),
+      }}>
+        <View style={{
+          ...row,
+          justifyContent: webCallStyle ? 'center' : 'space-around',
+          flexWrap: 'wrap',
+          ...(webCallStyle && { gap: width < 420 ? 4 : 14 }),
+        }}>
+          {call.local && (
+            <CallControl label={muted ? 'Unmute' : 'Mute'} glyph={muted ? 'micOff' : 'mic'} active={muted}
+              onPress={() => {
+                call.local?.getAudioTracks().forEach(track => { track.enabled = muted })
+                setMuted(!muted)
+              }} />
+          )}
+          {call.local && call.video && (
+            <CallControl label={cameraOff ? 'Camera on' : 'Camera off'} glyph={cameraOff ? 'vidOff' : 'vid'} active={cameraOff}
+              onPress={() => {
+                call.local?.getVideoTracks().forEach(track => { track.enabled = cameraOff })
+                setCameraOff(!cameraOff)
+              }} />
+          )}
+          {call.local && call.video && canSwitchCamera && (
+            <CallControl label="Switch camera" glyph="rp" onPress={switchCamera} />
+          )}
+          {call.local && media.setAudioRoute && (
+            <>
+              <CallControl label="Phone" glyph="ph" active={audioRoute === 'phone'} onPress={() => void chooseAudioRoute('phone')} />
+              <CallControl label="Speaker" glyph="speaker" active={audioRoute === 'speaker'} onPress={() => void chooseAudioRoute('speaker')} />
+              <CallControl label="Bluetooth" glyph="bluetooth" active={audioRoute === 'bluetooth'} onPress={() => void chooseAudioRoute('bluetooth')} />
+            </>
+          )}
+          {call.state === 'incoming' && <CallControl label="Accept call" glyph="ph" active onPress={accept} />}
+          <CallControl label={call.state === 'incoming' ? 'Decline call' : 'End call'} glyph="hangup" danger onPress={end} />
+        </View>
+      </View>
+    </View>
+  )
+}
