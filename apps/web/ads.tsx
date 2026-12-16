@@ -1,9 +1,9 @@
 import React,{useEffect,useRef,useState} from 'react'
 import {AdFrame,type AdAudience,type AdPlacement,type AdRenderer} from '@dameeland/core/ads'
 
-// Google AdSense. Everything is off until you set VITE_ADSENSE_CLIENT (ca-pub-…) and a slot ID for the placement, at build time.
+// Google AdSense. The publisher ID is public and built in. A placement stays off until its slot ID (VITE_ADSENSE_SLOT_*) is set at build time.
 const env=import.meta.env as Record<string,string|undefined>
-const client=env.VITE_ADSENSE_CLIENT?.trim()
+const client=env.VITE_ADSENSE_CLIENT?.trim()||'ca-pub-7920592461952648'
 const slots:Record<AdPlacement,string|undefined>={
   home:env.VITE_ADSENSE_SLOT_HOME?.trim(),
   peek:env.VITE_ADSENSE_SLOT_PEEK?.trim(),
