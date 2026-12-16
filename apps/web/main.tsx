@@ -6,6 +6,7 @@ import {vapidBytes} from '@dameeland/core'
 import '@fontsource-variable/plus-jakarta-sans'
 import './shell.css'
 import './interactions.css'
+import {WebAds} from './ads'
 
 const params=new URLSearchParams(location.search)
 const offline=location.protocol==='file:'||document.documentElement.dataset.preview==='true'
@@ -175,5 +176,5 @@ const dismissBoot=()=>{
   boot.classList.add('ready')
   window.setTimeout(()=>boot.remove(),380)
 }
-createRoot(document.getElementById('dameen-app')!).render(<App demo={demo} phone={phone} base={apiBase} renderIcon={HugeiconsIcon} initialTheme={initialTheme} font={font} loadToken={loadToken} saveToken={saveToken} openGoogle={openGoogle} pickMedia={()=>pickMedia()} pickCamera={()=>pickMedia(false,true)} pickCommentMedia={()=>pickMedia(true)} voiceRecorder={voice} saveMedia={saveMedia} share={share} requestNotifications={requestNotifications} getNotificationDevice={getNotificationDevice} notifyDevice={notifyDevice} onReady={dismissBoot}/>)
+createRoot(document.getElementById('dameen-app')!).render(<App demo={demo} renderAd={WebAds} phone={phone} base={apiBase} renderIcon={HugeiconsIcon} initialTheme={initialTheme} font={font} loadToken={loadToken} saveToken={saveToken} openGoogle={openGoogle} pickMedia={()=>pickMedia()} pickCamera={()=>pickMedia(false,true)} pickCommentMedia={()=>pickMedia(true)} voiceRecorder={voice} saveMedia={saveMedia} share={share} requestNotifications={requestNotifications} getNotificationDevice={getNotificationDevice} notifyDevice={notifyDevice} onReady={dismissBoot}/>)
 

@@ -168,3 +168,32 @@ Calls use the authenticated chat room WebSocket for signaling and direct WebRTC 
 4. Verify ringing, answer and decline, two-way audio and video, mute, camera toggle, and hang-up from either side. Cross-network testing requires both devices to reach the same HTTPS backend. If direct WebRTC cannot connect on a particular network, the pilot times out without using a paid relay.
 
 To use a deployed backend, set `VITE_API_URL` for web and `EXPO_PUBLIC_API_URL` for Android to the same HTTPS API origin. Set `ALLOWED_ORIGIN` on the Worker to the exact web app origin and deploy the updated Worker so it can relay call signals.
+
+## Ads
+
+Ads are built in but switched off. Nothing shows until you add your Google IDs, and nothing shows in demo mode. Placements: the Home feed (one ad after every fifth post), a strip under the Peek videos, and the bottom of Explore and Learn. Every ad is labelled "Sponsored".
+
+Under-18s are treated as minors. Accounts under 13 are marked child-directed, accounts aged 13 to 17 are marked under the age of consent, and an account with no date of birth is treated like a teenager. Google then serves only non-personalised ads to them. Only accounts aged 18 or over get normal ads.
+
+**Web (Google AdSense).** Apply at adsense.google.com for `dameen.app`, then paste the line AdSense gives you into `apps/web/public/ads.txt`. Create four display ad units and set their IDs before building, for example in `apps/web/.env.production`:
+
+```
+VITE_ADSENSE_CLIENT=ca-pub-0000000000000000
+VITE_ADSENSE_SLOT_HOME=0000000001
+VITE_ADSENSE_SLOT_PEEK=0000000002
+VITE_ADSENSE_SLOT_EXPLORE=0000000003
+VITE_ADSENSE_SLOT_LEARN=0000000004
+```
+
+Then run `npm run deploy:web`. A placement with no slot ID stays off. An ad that is blocked or has no fill collapses instead of leaving a blank box. The content security policy is still report-only; the Google ad hosts are already listed, but test with ads on before setting `CSP_MODE=enforce`.
+
+**Android (Google AdMob).** Create an AdMob app and four banner units. Replace the sample app ID `ca-app-pub-3940256099942544~3347511713` in `apps/mobile/android/app/src/main/AndroidManifest.xml` and in `apps/mobile/app.json` with your own, and add the unit IDs to `apps/mobile/.env.production`:
+
+```
+EXPO_PUBLIC_ADMOB_BANNER_HOME=ca-app-pub-0000000000000000/0000000001
+EXPO_PUBLIC_ADMOB_BANNER_PEEK=ca-app-pub-0000000000000000/0000000002
+EXPO_PUBLIC_ADMOB_BANNER_EXPLORE=ca-app-pub-0000000000000000/0000000003
+EXPO_PUBLIC_ADMOB_BANNER_LEARN=ca-app-pub-0000000000000000/0000000004
+```
+
+The AdMob library is native code, so an over-the-air update cannot add it. Build and install a new APK with `npx eas-cli build --platform android --profile preview`. Older installs ignore ads safely and keep receiving normal updates. In a development build, Google's test banner shows when no unit ID is set, so you can check the layout first.

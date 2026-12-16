@@ -2,19 +2,26 @@
 // They live here rather than in _headers because _headers does not apply to Function responses.
 interface Env {PUBLIC_API_ORIGIN?: string; CSP_MODE?: string}
 
+// Google ads (AdSense) load from these hosts. Ads stay off until VITE_ADSENSE_CLIENT is set at build time; the CSP runs in report-only mode, so these entries only matter once CSP_MODE=enforce.
+const adScripts = 'https://pagead2.googlesyndication.com https://tpc.googlesyndication.com https://partner.googleadservices.com https://www.googletagservices.com https://*.adtrafficquality.google'
+const adImages = 'https://*.googlesyndication.com https://*.doubleclick.net https://*.google.com https://*.gstatic.com https://*.adtrafficquality.google'
+const adFrames = 'https://googleads.g.doubleclick.net https://*.googlesyndication.com https://www.google.com https://*.adtrafficquality.google'
+const adConnect = 'https://pagead2.googlesyndication.com https://*.google.com https://*.doubleclick.net https://*.adtrafficquality.google'
+
 const defaultApi = 'https://dameeland-api.bakareferanmi96.workers.dev'
 
 // The app talks to one API origin: fetch and WebSocket for data, and plain <img>/<video>/<audio> for uploaded media.
 // If the API ever moves to its own domain, set PUBLIC_API_ORIGIN for this project (the other functions read it too) or change defaultApi, or the app's requests will be blocked.
 const appPolicy = (api: string) => [
   "default-src 'self'",
-  "script-src 'self'",
+  `script-src 'self' ${adScripts}`,
   // React Native Web writes inline style attributes and a runtime stylesheet, so styles need 'unsafe-inline'. Scripts do not.
   "style-src 'self' 'unsafe-inline'",
-  `img-src 'self' data: blob: ${api}`,
+  `img-src 'self' data: blob: ${api} ${adImages}`,
   `media-src 'self' data: blob: ${api}`,
   "font-src 'self' data:",
-  `connect-src 'self' ${api} ${api.replace(/^http/, 'ws')}`,
+  `connect-src 'self' ${api} ${api.replace(/^http/, 'ws')} ${adConnect}`,
+  `frame-src ${adFrames}`,
   "worker-src 'self'",
   "manifest-src 'self'",
   "object-src 'none'",

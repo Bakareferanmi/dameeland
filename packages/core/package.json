@@ -10,7 +10,8 @@
     "./season": "./season.ts",
     "./call-signal": "./callSignal.ts",
     "./whot": "./whotRules.ts",
-    "./calls": "./calls.tsx"
+    "./calls": "./calls.tsx",
+    "./ads": "./ads.tsx"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"
