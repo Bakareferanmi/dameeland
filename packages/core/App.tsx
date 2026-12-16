@@ -1,6 +1,8 @@
 import {Learning,LearningProgress,Practice,StudyLesson,type PracticeAnswer,type PracticeStat} from './Learning'
 import {dailyLesson,practiceQuestion,type PracticeTopic} from './learningCatalog'
 import {browserCallMedia,RoomCall,useRoomCall,type CallMedia} from './calls'
+import {AdSlot,type AdRenderer} from './ads'
+import {adAudience} from './adAudience'
 import {readCallSignal,type CallSignal} from './callSignal'
 import React,{lazy,Suspense,useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {AccessibilityInfo,ActivityIndicator,Animated,AppState,BackHandler,Easing,Image,Keyboard,KeyboardAvoidingView,Modal,PanResponder,Platform,Pressable,RefreshControl,ScrollView,Switch,Text,TextInput,View,useWindowDimensions,type ViewStyle} from 'react-native'
@@ -97,6 +99,7 @@ type Props={
   loadToken?:()=>Promise<string|null>; saveToken?:(token:string|null)=>Promise<void>;
   openGoogle?:(getUrl:()=>Promise<string>)=>Promise<GoogleWindow>;
   callMedia?:CallMedia;
+  renderAd?:AdRenderer;
   renderReel?:ReelPlayer; renderVideo?:React.ComponentType<{uri:string;autoPlay?:boolean;onError?:()=>void}>; renderAudio?:React.ComponentType<{uri:string}>;
   notificationTarget?:string;
   modalViewport?:React.ComponentType<{color:string;children:React.ReactNode}>;
@@ -2052,7 +2055,7 @@ export default function App(props:Props){
     </Card>}
     {!demo&&!!token&&!user.dob&&<Card>{section('Add your birthday')}<Copy color={theme.muted}>Friends can wish you a happy birthday. Only the day and month are shown to others.</Copy><BirthdayFields value={birthDraft} onChange={setBirthDraft}/><Button label="Save birthday" disabled={busy||!birthIso(birthDraft)} onPress={()=>void saveBirthday()}/></Card>}
     <Segmented options={['For you','Following']} selected={followingOnly?'Following':'For you'} onSelect={value=>setFollowingOnly(value==='Following')}/>
-    {feedError?failure:loading?<Loading/>:displayedPosts.length?displayedPosts.map(post=><PostCard key={post.id} post={post} onReact={react} onOverlay={selectOverlay} onProfile={showProfile} onArticle={id=>selectOverlay({kind:'article',articleId:id})} onQuote={startQuote} onInvite={(item,accept)=>void answerInvite(item,accept)}/>):<Empty title={followingOnly?'Your following feed is empty':'Start the conversation'} detail={followingOnly?'Follow classmates to see their posts here.':'Share the first post with your classmates.'} action={followingOnly?'Find people':'Create post'} onPress={followingOnly?()=>open('Explore'):compose}/>}
+    {feedError?failure:loading?<Loading/>:displayedPosts.length?displayedPosts.flatMap((post,index)=>[<PostCard key={post.id} post={post} onReact={react} onOverlay={selectOverlay} onProfile={showProfile} onArticle={id=>selectOverlay({kind:'article',articleId:id})} onQuote={startQuote} onInvite={(item,accept)=>void answerInvite(item,accept)}/>,...((index+1)%5===0?[<AdSlot key={'ad:'+post.id} placement="home"/>]:[])]):<Empty title={followingOnly?'Your following feed is empty':'Start the conversation'} detail={followingOnly?'Follow classmates to see their posts here.':'Share the first post with your classmates.'} action={followingOnly?'Find people':'Create post'} onPress={followingOnly?()=>open('Explore'):compose}/>}
     {!demo&&!feedError&&!loading&&feedHasMore&&<Button label={feedLoadingMore?'Loading posts…':'Load older posts'} variant="secondary" disabled={feedLoadingMore} onPress={()=>void loadOlderPosts()}/>}
     {demo&&!followingOnly&&<View style={{...row,flexWrap:'wrap'}}>
       <Button label="Birthdays" leading="gift" variant="secondary" onPress={()=>open('Birthdays')}/>
@@ -2324,7 +2327,7 @@ export default function App(props:Props){
   const storyPosted=demo?(story?.id===user.id?demoOwn?.posted:story?demoPosted[story.id]:undefined):liveItem?Date.parse(liveItem.created):undefined
   const storyExpires=liveItem?Date.parse(liveItem.expires):storyPosted!==undefined?storyPosted+(story?.verified?verifiedStoryLifetime:storyLifetime):undefined
   const storyText=demo?personalStory?.text??(story?.id==='ada'?'Study session after school. Bring your notes!':story?.id==='bello'?'Maths test is on Friday. Revise quadratics!':story?.id==='code'?'Code Club meets on Friday!':'See you at quiz night!'):liveItem?.text??''
-  return <Design.Provider value={{theme,font,reduced,renderIcon:props.renderIcon,renderVideo:props.renderVideo}}><View style={{flex:1,backgroundColor:theme.bg,width:'100%'}}>
+  return <Design.Provider value={{theme,font,reduced,renderIcon:props.renderIcon,renderVideo:props.renderVideo,renderAd:demo?undefined:props.renderAd,adAudience:adAudience(user.dob)}}><View style={{flex:1,backgroundColor:theme.bg,width:'100%'}}>
     {starting?<LoadingScreen/>:stage==='restore'?(restoreError?<View style={{flex:1,justifyContent:'center',padding:24}}><Empty title="Couldn’t reconnect" detail="Check your connection and try again. Your saved session is still on this device." action="Try again" onPress={()=>{setRestoreError(false);setRestoreAttempt(value=>value+1)}}/></View>:<LoadingScreen/>):stage==='intro'?<Intro desktop={desktop} step={step} reduced={reduced} showPublicBrand={Platform.OS==='web'&&!demo} onSkip={()=>setStage('auth')} onNext={()=>step===2?setStage('auth'):setStep(step+1)} onBack={()=>setStep(step-1)}/>:stage==='auth'?<Auth base={base} demo={demo} busy={busy} error={error} submit={authenticate} onGoogle={(mode,username,dob)=>void authenticateWithGoogle(mode,username,dob)} onCancelGoogle={()=>googleRequest.current?.abort()} googlePending={googlePending} onDemo={()=>{setDemoEntered(true);setPosts(initialPosts);setChats(initialChats);setRooms(localRooms);setUnread(true);setMessageUnread(2);setUser(me);setPage('Home');setStage('app')}} reduced={reduced} recovering={recovering} setRecovering={setRecovering}/>:
       <View style={{flex:1,flexDirection:'row',width:'100%',maxWidth:1360,alignSelf:'center'}}>
         {desktop&&page!=='Chat'&&page!=='Messages'&&<View style={{width:222,borderRightWidth:1,borderColor:theme.border,padding:18,gap:5,backgroundColor:theme.card}}>
@@ -2366,7 +2369,7 @@ export default function App(props:Props){
             </>}
           </View>
           {Platform.OS==='web'&&refreshing&&<RefreshIndicator reduced={reduced} color={theme.purple}/>}
-          {page==='Peek'&&<PeekScreen call={call} user={user} verified={verifiedBenefits} demo={demo} focusId={peekFocus} pickMedia={props.pickMedia} pickCamera={props.pickCamera} renderReel={props.renderReel} share={props.share} notify={notify} fail={fail} onProfile={showProfile}/>}
+          {page==='Peek'&&<View style={{flex:1}}><PeekScreen call={call} user={user} verified={verifiedBenefits} demo={demo} focusId={peekFocus} pickMedia={props.pickMedia} pickCamera={props.pickCamera} renderReel={props.renderReel} share={props.share} notify={notify} fail={fail} onProfile={showProfile}/><AdSlot placement="peek"/></View>}
           {page!=='Peek'&&<ScrollView key={page==='Chat'?'chat:'+room?.id:page==='Profile'?'profile:'+profile.id:page} ref={scroll} testID="main-scroll" style={{flex:1}} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
             refreshControl={Platform.OS==='web'?undefined:<RefreshControl refreshing={refreshing} onRefresh={()=>void refreshPage()} tintColor={theme.purple} colors={[theme.purple]}/>}
             onTouchStart={event=>{
@@ -2400,7 +2403,7 @@ export default function App(props:Props){
               }else restorePageScroll()
             }}
             contentContainerStyle={{padding:desktop?20:13,gap:page==='Chat'?9:16,width:'100%',maxWidth:page==='Chat'?desktop?900:undefined:640,alignSelf:'center'}}>
-            <Motion key={page==='Chat'?'chat:'+room?.id:page} reduced={reduced} distance={page==='Chat'?5:8} style={stack}>{content[page]??<Suspense fallback={<LoadingScreen compact/>}><FeatureScreen key={page} page={page as ExtraPage} open={open} demo={demo} user={user} startQuiz={startQuiz} completed={completedLessons.length>0} wish={()=>selectOverlay({kind:'wish'})} wishes={wishes} incomingCall={()=>selectOverlay({kind:'call',video:false,person:people[0],ringing:true,incoming:true})}/></Suspense>}</Motion></ScrollView>}
+            <Motion key={page==='Chat'?'chat:'+room?.id:page} reduced={reduced} distance={page==='Chat'?5:8} style={stack}>{content[page]??<Suspense fallback={<LoadingScreen compact/>}><FeatureScreen key={page} page={page as ExtraPage} open={open} demo={demo} user={user} startQuiz={startQuiz} completed={completedLessons.length>0} wish={()=>selectOverlay({kind:'wish'})} wishes={wishes} incomingCall={()=>selectOverlay({kind:'call',video:false,person:people[0],ringing:true,incoming:true})}/></Suspense>}</Motion>{(page==='Explore'||page==='Learn')&&<AdSlot placement={page==='Explore'?'explore':'learn'}/>}</ScrollView>}
           {page==='Chat'&&awayFromEnd&&<View pointerEvents="box-none" style={{height:0,zIndex:5,alignItems:'center'}}>
             <Pressable accessibilityRole="button" accessibilityLabel={missedMessages?missedMessages+' new messages, jump to latest':'Jump to latest message'} onPress={()=>{stickToChatEnd.current=true;setMissedMessages(0);setAwayFromEnd(false);autoScrollUntil.current=Date.now()+700;scroll.current?.scrollToEnd({animated:!reduced})}}
               style={{position:'absolute',bottom:12,flexDirection:'row',alignItems:'center',gap:6,minHeight:40,paddingHorizontal:missedMessages?15:11,borderRadius:20,backgroundColor:theme.purple,shadowColor:'#000',shadowOpacity:.22,shadowRadius:8,shadowOffset:{width:0,height:3},elevation:5}}>

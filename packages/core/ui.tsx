@@ -5,6 +5,7 @@ import {art} from './art'
 import {xmasHat} from './xmasArt'
 import {isChristmas} from './season'
 import {glyphs,type Glyph,type IconRendererProps} from './icons'
+import type {AdAudience,AdRenderer} from './ads'
 
 export type {Glyph,IconRendererProps} from './icons'
 export const Design=createContext({
@@ -13,6 +14,8 @@ export const Design=createContext({
   renderVideo:undefined as React.ComponentType<{uri:string;autoPlay?:boolean;onError?:()=>void}>|undefined,
   font:(weight:number)=>({fontWeight:String(weight) as '500'|'700'|'800'}) as object,
   renderIcon:((_:IconRendererProps)=>null) as React.ComponentType<IconRendererProps>,
+  renderAd:undefined as AdRenderer|undefined,
+  adAudience:'teen' as AdAudience,
 })
 export const useDesign=()=>useContext(Design)
 export const row:ViewStyle={flexDirection:'row',alignItems:'center',gap:10}
