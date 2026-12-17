@@ -1,2 +1,1 @@
-# Add the line Google shows in AdSense -> Sites -> ads.txt once your account is approved, for example:
-# google.com, pub-0000000000000000, DIRECT, f08c47fec0942fa0
+google.com, pub-7920592461952648, DIRECT, f08c47fec0942fa0
