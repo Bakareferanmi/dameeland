@@ -41,6 +41,8 @@
     #dameen-boot svg{display:block;width:116px;height:116px;transform-origin:50% 50%;animation:dameen-pulse 1.8s ease-in-out infinite}
     #dameen-boot .pupil{transform-box:fill-box;transform-origin:center;animation:dameen-look 2.1s ease-in-out infinite}
     #dameen-boot .pupil.right{animation-delay:.04s}
+    #dameen-boot .hat{display:none}
+    html[data-season="christmas"] #dameen-boot .hat{display:inline}
     @keyframes dameen-pulse{50%{transform:scale(1.045)}}
     @keyframes dameen-look{0%,18%,100%{transform:translateX(0)}38%,50%{transform:translateX(2.4px)}70%,82%{transform:translateX(-2.4px)}}
     @media(prefers-reduced-motion:reduce){#dameen-boot svg,#dameen-boot .pupil{animation:none}}
@@ -48,9 +50,10 @@
 </head>
 <body style="margin:0;background-color:#4f25d6">
   <div id="root">
-    <div id="dameen-app"></div><div id="dameen-boot" role="progressbar" aria-label="Opening dameen"><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M10 52C10 32 19 18 32 18C45 18 54 32 54 52Q54 54 52 54H12Q10 54 10 52Z" fill="#C8F53F"/><circle cx="24" cy="38" r="8.5" fill="#fff"/><circle cx="40" cy="38" r="8.5" fill="#fff"/><circle class="pupil left" cx="26.2" cy="36.2" r="3.7" fill="#1B1233"/><circle class="pupil right" cx="42.2" cy="36.2" r="3.7" fill="#1B1233"/></svg></div>
+    <div id="dameen-app"></div><div id="dameen-boot" role="progressbar" aria-label="Opening dameen"><svg viewBox="0 0 64 64" aria-hidden="true"><path d="M10 52C10 32 19 18 32 18C45 18 54 32 54 52Q54 54 52 54H12Q10 54 10 52Z" fill="#C8F53F"/><circle cx="24" cy="38" r="8.5" fill="#fff"/><circle cx="40" cy="38" r="8.5" fill="#fff"/><circle class="pupil left" cx="26.2" cy="36.2" r="3.7" fill="#1B1233"/><circle class="pupil right" cx="42.2" cy="36.2" r="3.7" fill="#1B1233"/><g class="hat"><path d="M14.5 27C15 16 23 9.5 33 9C40 8.7 46 11.5 49.5 17.5C45 15.6 40.5 16.8 39 20.5C38 23.2 39.8 25.8 43 27.5C34 20.5 24 20.5 14.5 27Z" fill="#E5322D"/><path d="M33 9C40 8.7 46 11.5 49.5 17.5C45 15.6 40.5 16.8 39 20.5C38 14 36 10.5 33 9Z" fill="#C42420"/><path d="M13.5 28.5Q31 12.5 49 28.5" fill="none" stroke="#CDBEF2" stroke-width="7.4" stroke-linecap="round"/><path d="M13.5 28.5Q31 12.5 49 28.5" fill="none" stroke="#fff" stroke-width="6.4" stroke-linecap="round"/><circle cx="50.5" cy="18.5" r="4.9" fill="#CDBEF2"/><circle cx="50.5" cy="18.5" r="4.1" fill="#fff"/></g></svg></div>
   </div>
   <noscript><main style="max-width:38rem;margin:8vh auto;padding:1.5rem;color:white;font:1rem/1.6 system-ui,sans-serif"><h1>dameen</h1><p>Learn, build, play and connect with your people.</p><a style="color:white" href="/about/">About dameen</a> · <a style="color:#C8F53F" href="/download/">Get Android app</a></main></noscript>
+  <script type="module" src="/seasonal.ts"></script>
   <script type="module" src="/main.tsx"></script>
 </body>
 </html>

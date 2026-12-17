@@ -1,13 +1,17 @@
 import {Learning,LearningProgress,Practice,StudyLesson,type PracticeAnswer,type PracticeStat} from './Learning'
 import {dailyLesson,practiceQuestion,type PracticeTopic} from './learningCatalog'
 import {browserCallMedia,RoomCall,useRoomCall,type CallMedia} from './calls'
+import {AdSlot,type AdRenderer} from './ads'
+import {adAudience} from './adAudience'
 import {readCallSignal,type CallSignal} from './callSignal'
 import React,{lazy,Suspense,useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react'
-import {AccessibilityInfo,ActivityIndicator,Animated,AppState,BackHandler,Easing,Image,Keyboard,KeyboardAvoidingView,Modal,PanResponder,Platform,Pressable,RefreshControl,ScrollView,Switch,Text,TextInput,View,useWindowDimensions,type ViewStyle} from 'react-native'
+import {AccessibilityInfo,ActivityIndicator,Animated,AppState,BackHandler,Easing,Image,Keyboard,KeyboardAvoidingView,Linking,Modal,PanResponder,Platform,Pressable,RefreshControl,ScrollView,Switch,Text,TextInput,View,useWindowDimensions,type ViewStyle} from 'react-native'
 import {api,friendlyMessage,vapidBytes,ApiError,birthdayToday,validBirthDate,storyLifetime,verifiedStoryLifetime,storyVideoLimit,verifiedStoryVideoLimit,verifiedStoryLimit,capitalizeName,normalizeUsername,usernameHint,validUsername,initialChats,initialComments,initialPosts,initials,lime,me,people,questions,slides,themes,type FollowListKind,type FollowPage,type FollowStats,type Note,type Person,type Post,type BirthdayEntry,type Role,type Story,type StoryGroup,type Theme} from './index'
-import {Avatar,Button,Card,Copy,Design,displayHandle,Field,Icon,IconButton,IconTile,LinkedText,Logo,PersonName,ScreenLinks,Segmented,VerifiedBadge,row,spread,stack,useDesign,type Glyph,type IconRendererProps} from './ui'
+import {Avatar,Button,Card,Copy,Design,displayHandle,Field,focusRing,Icon,IconButton,IconTile,ImageViewer,LinkedText,Logo,PersonName,ScreenLinks,Segmented,VerifiedBadge,row,spread,stack,useDesign,type Glyph,type IconRendererProps} from './ui'
 import type {ExtraPage} from './FeatureScreens'
 import {LoadingScreen} from './LoadingScreen'
+import {MessageReceipt,RecordingStrip,TypingBubble} from './ChatIndicators'
+import PeekScreen,{type ReelPlayer} from './Peek'
 import {GoogleButton} from './GoogleButton'
 import AccountRecovery from './AccountRecovery'
 import {useBrowserModalBack} from './useBrowserModalBack'
@@ -44,7 +48,7 @@ function ChatWhot({base,token,room,opponent}:{base:string;token:string;room:stri
 
 const sampleFollows:Record<string,string[]>={ada:['tobi','zee'],tobi:['ada','code'],zee:['ada','bello'],bello:['ada'],code:['tobi'],maths:['bello'],squad:['code']}
 
-type Page=ExtraPage|'Home'|'Learn'|'Explore'|'Play'|'Messages'|'Chat'|'Notifications'|'Profile'|'Settings'|'Quiz'|'Admin'|'Press'|'Practice'
+type Page=ExtraPage|'Home'|'Learn'|'Explore'|'Messages'|'Chat'|'Notifications'|'Profile'|'Settings'|'Quiz'|'Admin'|'Press'|'Practice'|'Peek'
 type Room={id:string;person:Person;lastActivity?:string;lastActivityAt?:string;streak?:ChatStreak;unreadCount?:number}
 type RoomPage={items:Room[];nextCursor:string|null}
 type MessagePage={items:Note[];nextCursor:string|null}
@@ -95,7 +99,8 @@ type Props={
   loadToken?:()=>Promise<string|null>; saveToken?:(token:string|null)=>Promise<void>;
   openGoogle?:(getUrl:()=>Promise<string>)=>Promise<GoogleWindow>;
   callMedia?:CallMedia;
-  renderVideo?:React.ComponentType<{uri:string;autoPlay?:boolean;onError?:()=>void}>; renderAudio?:React.ComponentType<{uri:string}>;
+  renderAd?:AdRenderer;
+  renderReel?:ReelPlayer; renderVideo?:React.ComponentType<{uri:string;autoPlay?:boolean;onError?:()=>void}>; renderAudio?:React.ComponentType<{uri:string}>;
   notificationTarget?:string;
   modalViewport?:React.ComponentType<{color:string;children:React.ReactNode}>;
   pickMedia?:()=>Promise<Media|null>; pickCamera?:(options?:{maxDuration?:number})=>Promise<Media|null>; pickCommentMedia?:()=>Promise<Media|null>; voiceRecorder?:{start:()=>Promise<void>;stop:()=>Promise<Media|null>}; saveMedia?:(url:string,name:string)=>Promise<void>; renderGif?:GifRenderer; share?:(url:string,details?:{title:string;message:string})=>Promise<void>;
@@ -106,7 +111,8 @@ type Overlay={kind:'connections';list:FollowListKind;person:Person}|{kind:'comme
 // Dialogs need an accessible name so screen readers announce what opened.
 const overlayNames:Record<string,string>={connections:'People',comments:'Comments',share:'Share post',post:'Post',editPost:'Edit post',editMessage:'Edit message',article:'Article',story:'Story',photo:'Photo',create:'Create post',createGroup:'New group',groupSettings:'Group settings',wish:'Birthday wish',newStory:'New story',editProfile:'Edit profile',editUsername:'Change username',call:'Call'}
 type PageEntry={page:Page;profile:Person;room:Room|null;overlays:Overlay[];scrollY:number;lessonId:string;practiceTopic:PracticeTopic}
-const tabs:[Page,Glyph][]=[['Home','home'],['Learn','book'],['Explore','search'],['Play','game']]
+// Two tabs each side of the centre "+" button, so it stays in the middle of the bar. Games and quizzes live inside Learn.
+const tabs:[Page,Glyph][]=[['Home','home'],['Learn','book'],['Peek','vid'],['Explore','search']]
 const localRooms=people.filter(p=>p.id in initialChats).map(person=>({id:person.id,person}))
 const storyPeople=[people[0],people[3],people[4],people[2],people[1]]
 const feedPageSize=20
@@ -219,6 +225,9 @@ function Intro({step,onNext,onBack,onSkip,reduced,desktop,showPublicBrand}:{step
     </View>
   </ScrollView>
 }
+// The Android app claims https://dameen.app links, so opening one from inside the app would reopen the app instead of the browser. The Pages address is not claimed, so it opens in the browser.
+const openLegal=(path:string)=>void Linking.openURL(Platform.OS==='web'?path:'https://dameeland.pages.dev'+path)
+const legalLink=(label:string,path:string)=><Text accessibilityRole="link" accessibilityLabel={'Open '+label} onPress={()=>openLegal(path)} style={{textDecorationLine:'underline'}}>{label}</Text>
 function Auth({base,demo,busy,error,submit,onGoogle,onCancelGoogle,googlePending,onDemo,reduced,recovering,setRecovering}:{base:string;demo:boolean;busy:boolean;error:string;submit:(mode:'signup'|'login',values:Credentials)=>void;onGoogle:(mode:AuthMode,username:string,dob:string)=>void;onCancelGoogle:()=>void;googlePending:boolean;onDemo:()=>void;reduced:boolean;recovering:boolean;setRecovering:(value:boolean)=>void}){
   const [mode,setMode]=useState<'signup'|'login'>('signup')
   const [firstName,setFirstName]=useState(''),[lastName,setLastName]=useState('')
@@ -262,6 +271,7 @@ function Auth({base,demo,busy,error,submit,onGoogle,onCancelGoogle,googlePending
       <Field label={mode==='signup'?'Email':'Email or username'} placeholder={mode==='signup'?'you@example.com':'Email address or username'} value={email} onChangeText={setEmail} keyboardType={mode==='signup'?'email-address':'default'} autoCapitalize="none" autoCorrect={false} autoComplete={mode==='signup'?'email':'username'} maxLength={254}/>
       <Field label="Password" placeholder="Create a password" value={password} onChangeText={setPassword} secureTextEntry={!show} autoCapitalize="none" action={show?'eyeOff':'eye'} actionLabel={show?'Hide password':'Show password'} onAction={()=>setShow(!show)}/>
       {!!error&&<View accessibilityRole="alert"><Copy color={theme.ink}>{error}</Copy></View>}
+      {mode==='signup'&&<Copy color={theme.muted} center size={12}>By signing up, or continuing with Google, you agree to our {legalLink('Terms of Service','/terms/')} and {legalLink('Privacy Policy','/privacy/')}. You must be at least 10, and if you are under 18 you need a parent or guardian's permission.</Copy>}
       <Button label={busy?'Please wait…':mode==='signup'?'Sign up':'Log in'} disabled={busy||mode==='signup'&&usernameStatus==='taken'} onPress={()=>submit(mode,{firstName,lastName,username:handle,email,password,dob:birthIso(birth)})}/>
       {mode==='login'&&<Button label="Forgot password or username?" variant="plain" disabled={busy} onPress={()=>setRecovering(true)}/>}
       <GoogleButton signup={mode==='signup'} disabled={busy||mode==='signup'&&usernameStatus==='taken'} onPress={()=>onGoogle(mode,handle,birthIso(birth))}/>
@@ -282,8 +292,8 @@ function StoryRow({onStory,onCreate,onAdd,seen,own,others}:{onStory:(p:Person)=>
       {own&&onAdd&&<Pressable accessibilityRole="button" accessibilityLabel="Add another story" onPress={onAdd} style={{position:'absolute',right:7,top:29,width:23,height:23,borderRadius:12,backgroundColor:theme.purple,borderWidth:2,borderColor:theme.card,alignItems:'center',justifyContent:'center'}}><Icon name="plus" color="#fff" size={14}/></Pressable>}
       <Copy size={10} weight={800} center>Your story</Copy>
     </View>
-    {others.map(person=><Pressable key={person.id} accessibilityRole="button" accessibilityLabel={person.name+' story'} onPress={()=>onStory(person)} style={({pressed})=>({width:60,alignItems:'center',gap:7,transform:[{scale:pressed?.92:1}]})}>
-      <View style={{height:52,justifyContent:'center'}}><Avatar person={person} size={44} ring seen={seen.has(person.id)}/></View><Copy size={10} weight={700} center>{person.name.split(' ')[0]}</Copy>
+    {others.map(person=><Pressable key={person.id} accessibilityRole="button" accessibilityLabel={displayHandle(person)+' story'} onPress={()=>onStory(person)} style={({pressed})=>({width:60,alignItems:'center',gap:7,transform:[{scale:pressed?.92:1}]})}>
+      <View style={{height:52,justifyContent:'center'}}><Avatar person={person} size={44} ring seen={seen.has(person.id)}/></View><Copy size={10} weight={700} center>{displayHandle(person)}</Copy>
     </Pressable>)}
   </ScrollView>
 }
@@ -302,9 +312,9 @@ function PreviewMedia({kind}:{kind:'image'|'video'}){
     </View>
   </View>
 }
-function LazyImage({uri,alt,style,eager=false}:{uri:string;alt:string;style:object;eager?:boolean}){
+function LazyImage({uri,alt,style,eager=false,fit="cover"}:{uri:string;alt:string;style:object;eager?:boolean;fit?:"contain"|"cover"}){
   if(Platform.OS==='web')return React.createElement('img',{src:uri,alt,loading:eager?'eager':'lazy',decoding:eager?'sync':'async',style})
-  return <Image accessibilityLabel={alt} source={{uri}} resizeMode="cover" style={style}/>
+  return <Image accessibilityLabel={alt} source={{uri}} resizeMode={fit} style={style}/>
 }
 function OnceViewer({media,retry}:{media:{kind:'image'|'video';url:string};retry:()=>Promise<void>}){
   const {renderVideo:NativeVideo}=useDesign()
@@ -337,7 +347,7 @@ function UploadedMedia({post,eager=false}:{post:Post;eager?:boolean}){
   if(post.kind==='video'&&Platform.OS==='web')return React.createElement('video',{src:post.media,controls:true,playsInline:true,preload:'metadata',style:{width:'100%',maxHeight:360,borderRadius:14,backgroundColor:theme.chip}})
   if(post.kind==='video'&&NativeVideo)return <NativeVideo key={post.media} uri={post.media}/>
   if(post.kind==='video')return <View style={{height:210,borderRadius:14,backgroundColor:'#120D1F',alignItems:'center',justifyContent:'center',gap:10}}><IconTile name="play" size={48} color={lime} background="#FFFFFF19"/><Copy color="#fff" weight={800}>VIDEO</Copy></View>
-  return <LazyImage eager={eager} uri={post.media} alt="Post attachment" style={{width:'100%',height:195,borderRadius:14,backgroundColor:theme.chip,objectFit:'cover'}}/>
+  return <ImageViewer uri={post.media} label="post photo" style={{width:'100%'}}><LazyImage fit="contain" eager={eager} uri={post.media} alt="Post attachment" style={{width:'100%',height:Platform.OS==="web"?"auto":340,maxHeight:520,borderRadius:14,backgroundColor:theme.chip,objectFit:'contain'}}/></ImageViewer>
 }
 
 // First name for the shared-post header. Titles such as Mr or Dr are skipped so "Mr. Bello" reads as Bello.
@@ -351,7 +361,7 @@ function PostCard({post,onReact,onOverlay,onProfile,onArticle,onQuote,onInvite,d
     {team.length?<View accessibilityLabel={'Shared post by '+authors.map(entry=>displayHandle(entry.person)).join(', ')} style={{...row,gap:10}}>
       <View style={{flexDirection:'row'}}>{authors.map((entry,index)=><Pressable key={entry.person.id} accessibilityRole="button" accessibilityLabel={'Open '+displayHandle(entry.person)+' profile'+(entry.status==='pending'?', invited':'')} onPress={()=>onProfile(entry.person)} style={{marginLeft:index?-10:0,zIndex:authors.length-index,borderRadius:20,borderWidth:2,borderColor:theme.card,opacity:entry.status==='pending'?.5:1}}><Avatar person={entry.person} size={32}/></Pressable>)}</View>
       <View style={{flex:1,minWidth:0}}>
-        <Text numberOfLines={1} style={[{color:theme.text,fontSize:14},font(800)]}>{authors.map((entry,index)=>(index===0?'':index===authors.length-1?' & ':', ')+firstName(entry.person.name)+(entry.status==='pending'?' (invited)':'')).join('')}</Text>
+        <Text numberOfLines={1} style={[{color:theme.text,fontSize:14},font(800)]}>{authors.map((entry,index)=>(index===0?'':index===authors.length-1?' & ':', ')+displayHandle(entry.person)+(entry.status==='pending'?' (invited)':'')).join('')}</Text>
         <Copy color={theme.muted} size={12}>{shortTime(post.time)}{post.editedAt?' · Edited':''}</Copy>
       </View>
     </View>:<Pressable accessibilityRole="button" accessibilityLabel={'Open '+displayHandle(post.author)+' profile'} onPress={()=>onProfile(post.author)} style={{...row,minHeight:44}}><Avatar person={post.author} size={40}/><View style={{flex:1}}><PersonName person={post.author}/><Copy color={theme.muted} size={12}>{shortTime(post.time)}{post.editedAt?' · Edited':''}</Copy>{team.length>0&&<Text numberOfLines={2} style={{color:theme.muted,fontSize:12,lineHeight:17}}>with {team.map((entry,index)=>(index?', ':'')+'@'+displayHandle(entry.person)+(entry.status==='pending'?' (invited)':'')).join('')}</Text>}</View></Pressable>}
@@ -564,6 +574,38 @@ export default function App(props:Props){
   const setMessage=(value:string)=>{messageDraft.current=value;composerSet.current(value);setHasMessage(!!value.trim())}
   const [chatMedia,setChatMedia]=useState<Media|null>(null),[chatViewOnce,setChatViewOnce]=useState(false),[chatTools,setChatTools]=useState(false)
   const [voiceRecording,setVoiceRecording]=useState(false)
+  // Who is typing or recording in the open chat, by user id. Each entry clears itself after 6s of silence or when their message arrives.
+  const [peerTyping,setPeerTyping]=useState<Record<string,'typing'|'recording'>>({})
+  const chatSocket=useRef<WebSocket|undefined>(undefined),peerTypingTimers=useRef<Record<string,ReturnType<typeof setTimeout>>>({})
+  const typingSent=useRef<{state:'typing'|'recording'|'idle';at:number}>({state:'idle',at:0}),typingIdle=useRef<ReturnType<typeof setTimeout>|undefined>(undefined)
+  const hearTyping=(id:string,state:unknown)=>{
+    clearTimeout(peerTypingTimers.current[id])
+    const clear=()=>setPeerTyping(previous=>{if(!(id in previous))return previous;const {[id]:_gone,...rest}=previous;return rest})
+    if(state!=='typing'&&state!=='recording'){clear();return}
+    setPeerTyping(previous=>previous[id]===state?previous:{...previous,[id]:state})
+    peerTypingTimers.current[id]=setTimeout(clear,6000)
+  }
+  // Tells the other person what this one is doing. Repeats of the same state go out at most every 2.5s, which keeps their 6s timer alive while it continues.
+  const sendTyping=(state:'typing'|'recording'|'idle')=>{
+    const last=typingSent.current,now=Date.now()
+    if(state===last.state&&(state==='idle'||now-last.at<2500))return
+    typingSent.current={state,at:now}
+    const socket=chatSocket.current
+    if(socket?.readyState===WebSocket.OPEN)socket.send(JSON.stringify({type:'typing',state}))
+  }
+  const noteTyping=(value:string)=>{
+    clearTimeout(typingIdle.current)
+    if(!value.trim()){sendTyping('idle');return}
+    sendTyping('typing')
+    typingIdle.current=setTimeout(()=>sendTyping('idle'),4000)
+  }
+  useEffect(()=>{
+    if(!voiceRecording)return
+    sendTyping('recording')
+    const repeat=setInterval(()=>sendTyping('recording'),3000)
+    return ()=>{clearInterval(repeat);sendTyping('idle')}
+  },[voiceRecording])
+  useEffect(()=>{if(!hasMessage){clearTimeout(typingIdle.current);if(!voiceRecording)sendTyping('idle')}},[hasMessage])
   const [openedOnce,setOpenedOnce]=useState<{kind:'image'|'video';url:string;id:string;room:string}|null>(null)
   const [streak,setStreak]=useState<ChatStreak|null>(null)
   const [replyTarget,setReplyTarget]=useState<Note|null>(null)
@@ -612,9 +654,17 @@ export default function App(props:Props){
   const pending=useRef(new Set<string>())
   const scroll=useRef<React.ComponentRef<typeof ScrollView>>(null)
   const scrollOffsets=useRef<Partial<Record<Page,number>>>({})
+  // A Peek to open first, from a shared link or a notification. Cleared when the person leaves the Peek tab so the tab itself opens the normal feed.
+  const [peekFocus,setPeekFocus]=useState<string|undefined>()
   const pendingOffset=useRef<{page:Page;y:number}|null>(null)
   const stickToChatEnd=useRef(true)
   const initialChatScroll=useRef(true)
+  // Our own animated scroll-to-end fires scroll events part-way down; those must not count as the person scrolling up.
+  const autoScrollUntil=useRef(0)
+  // Shown when the person has scrolled up from the newest message; counts what arrived while they were away.
+  const [awayFromEnd,setAwayFromEnd]=useState(false)
+  const [missedMessages,setMissedMessages]=useState(0)
+  const seenMessageCount=useRef(0)
   const replyTimers=useRef<ReturnType<typeof setTimeout>[]>([])
   const demoSession=useRef(0)
   const [retry,setRetry]=useState(0)
@@ -917,12 +967,17 @@ export default function App(props:Props){
       if(!active)return
       const next=new WebSocket(url,['dameeland','ticket.'+ticket])
       socket=next
+      chatSocket.current=next
       next.onclose=()=>{if(socket===next)retry()}
-      next.onopen=()=>{attempts=0;if(active)void refresh()}
+      next.onopen=()=>{attempts=0;typingSent.current={state:'idle',at:0};if(active)void refresh()}
       next.onmessage=event=>{
       if(!active)return
       let data
       try{data=JSON.parse(String(event.data))}catch{return}
+      if(data?.type==='typing'){
+        if(typeof data.user==='string'&&data.user!==user.id)hearTyping(data.user,data.state)
+        return
+      }
       if(data?.type==='call'){
         const signal=readCallSignal(data.signal)
         if(signal)void receiveCall.current(signal)
@@ -950,8 +1005,9 @@ export default function App(props:Props){
       const item:Note=incoming.viewOnce&&incoming.author.id!==user.id&&!incoming.viewOnce.opened?{...incoming,viewOnce:{...incoming.viewOnce,canOpen:true}}:incoming
       setChats(previous=>({...previous,[roomId]:[...(previous[roomId]??[]).filter(m=>m.id!==item.id&&!(m.id.startsWith('pending-')&&item.author.id===user.id&&m.body===item.body.trim())),item]}))
       if(item.author.id!==user.id){
+        hearTyping(item.author.id,'idle')
         if(foreground())void markRoomRead(roomId)
-        if(!foreground())void props.notifyDevice?.(item.author.name,'New message: '+item.body)
+        if(!foreground())void props.notifyDevice?.(displayHandle(item.author),'New message: '+item.body)
       }
     }
     }
@@ -962,7 +1018,7 @@ export default function App(props:Props){
     const resumed=AppState.addEventListener('change',state=>{if(state==='active')void refresh()})
     const visible=()=>{if(foreground())void refresh()}
     if(Platform.OS==='web')document.addEventListener('visibilitychange',visible)
-    return ()=>{active=false;clearInterval(poll);clearInterval(heartbeat);resumed.remove();if(Platform.OS==='web')document.removeEventListener('visibilitychange',visible);if(retryTimer)clearTimeout(retryTimer);socket?.close()}
+    return ()=>{active=false;clearInterval(poll);clearInterval(heartbeat);resumed.remove();if(Platform.OS==='web')document.removeEventListener('visibilitychange',visible);if(retryTimer)clearTimeout(retryTimer);if(socket?.readyState===WebSocket.OPEN&&typingSent.current.state!=='idle')socket.send(JSON.stringify({type:'typing',state:'idle'}));typingSent.current={state:'idle',at:0};if(chatSocket.current===socket)chatSocket.current=undefined;Object.values(peerTypingTimers.current).forEach(clearTimeout);peerTypingTimers.current={};setPeerTyping({});socket?.close()}
   },[base,demo,token,page,roomId])
   useEffect(()=>{
     if(demo||!token||page!=='Chat'||!roomId||room?.person.group){setStreak(null);return}
@@ -1174,6 +1230,7 @@ export default function App(props:Props){
     const handle='@'+person.username
     void props.share?.(sharedLink('profile',person.username),{title:handle+' on dameen',message:'View '+handle+' on dameen'}).then(()=>notify('Profile link ready to share')).catch(fail)
   }
+  useEffect(()=>{if(page!=='Peek')setPeekFocus(undefined)},[page])
   useEffect(()=>{
     if(sharedLinkHandled.current||stage!=='app'||(!demo&&!token))return
     const source=Platform.OS==='web'?window.location.href:props.initialUrl
@@ -1182,9 +1239,13 @@ export default function App(props:Props){
     const postId=params.get('post')??url.pathname.match(/^\/p\/([^/]+)/)?.[1]
     const profileId=params.get('profile')??url.pathname.match(/^\/u\/([^/]+)/)?.[1]
     const groupCode=params.get('group')
-    if(!postId&&!profileId&&!groupCode)return
+    const peekId=params.get('peek')
+    if(!postId&&!profileId&&!groupCode&&!peekId)return
     sharedLinkHandled.current=true
-    if(postId){
+    if(peekId){
+      if(demo)notify('Create an account to watch Peeks.','error')
+      else{setPeekFocus(peekId);open('Peek')}
+    }else if(postId){
       const request=demo?Promise.resolve(initialPosts.find(post=>post.id===postId)):call<Post>('/posts/'+encodeURIComponent(postId))
       void request.then(post=>{if(post)selectOverlay({kind:'post',post});else notify('This post is unavailable.','error')})
         .catch(()=>notify('This post is unavailable.','error'))
@@ -1383,7 +1444,11 @@ export default function App(props:Props){
         const form=new FormData()
         if(media.data instanceof Blob)form.append('image',media.data,media.name)
         else form.append('image',media.data as unknown as Blob)
-        account=await call<Person>('/me/photos/'+kind,{method:'PUT',body:form})
+        // Without a limit a stalled connection leaves the button on "Updating picture…" with no way out.
+        const controller=new AbortController()
+        const timer=setTimeout(()=>controller.abort(),60000)
+        try{account=await call<Person>('/me/photos/'+kind,{method:'PUT',body:form,signal:controller.signal})}
+        finally{clearTimeout(timer)}
       }
       if(session!==demoSession.current)return
       setUser(account)
@@ -1476,7 +1541,7 @@ export default function App(props:Props){
   }
   async function wishBirthday(person:Person,message?:string){
     if(busy)return
-    const first=person.name.split(' ')[0]
+    const first=displayHandle(person)
     const body=message||'Happy birthday, '+first+'! 🎂🎉'
     if(demo){setWishedBirthdays(previous=>new Set(previous).add(person.id));setWishes(previous=>[...previous,body]);notify('Birthday wish sent to '+first+'.');return}
     setBusy(true)
@@ -1707,6 +1772,8 @@ export default function App(props:Props){
         const conversation=available.find(entry=>entry.id===target)
         if(conversation)openRoom(conversation)
         else notify('Conversation unavailable.','error')
+      }else if(target.startsWith('peek:')){
+        setPeekFocus(target.split(':')[1]);open('Peek')
       }else if(target.startsWith('story:')){
         const [,author,id]=target.split(':')
         const groups=await call<StoryGroup[]>('/stories')
@@ -1783,7 +1850,7 @@ export default function App(props:Props){
   async function toggleVoiceNote(){
     if(!props.voiceRecorder||busy)return
     try{
-      if(!voiceRecording){await props.voiceRecorder.start();setVoiceRecording(true);notify('Recording voice note… tap the microphone again to stop.')}
+      if(!voiceRecording){await props.voiceRecorder.start();setVoiceRecording(true)}
       else{const media=await props.voiceRecorder.stop();setVoiceRecording(false);if(media){setChatMedia(media);setChatViewOnce(false);setChatTools(false)}}
     }catch(reason){setVoiceRecording(false);fail(reason)}
   }
@@ -1982,7 +2049,7 @@ export default function App(props:Props){
     {(demo||token)&&<View style={{paddingHorizontal:2}}><StoryRow onStory={person=>selectOverlay({kind:'story',person})} onCreate={()=>selectOverlay(hasOwnStory?{kind:'story',person:user}:{kind:'newStory'})} onAdd={canAddStory?()=>selectOverlay({kind:'newStory'}):undefined} seen={seenAuthors} own={hasOwnStory?user:null} others={demo?demoStories:activeStories.map(group=>group.author).filter(author=>author.id!==user.id)}/></View>}
     <Pressable accessibilityRole="button" accessibilityLabel={pressUnread?'Open the Press Club, '+pressUnread+' new '+(pressUnread===1?'article':'articles'):'Open the Press Club'} onPress={()=>open('Press')}><Card style={{...row}}><IconTile name="type"/><View style={{flex:1}}><Copy weight={800}>Press Club</Copy><Copy size={12} color={theme.muted}>{pressUnread?pressUnread+' new '+(pressUnread===1?'article':'articles')+' to read':'Articles written by students'}</Copy></View>{pressUnread>0?<View style={{minWidth:24,height:24,paddingHorizontal:7,borderRadius:12,alignItems:'center',justifyContent:'center',backgroundColor:'#E64661'}}><Copy color="#FFFFFF" size={12} weight={800}>{pressUnread>99?'99+':pressUnread}</Copy></View>:<Icon name="plus" color={theme.purple}/>}</Card></Pressable>
     {(ownBirthday||birthdayPeople.length>0)&&<Card>
-      {ownBirthday&&<View style={{gap:4}}><Copy size={19} weight={800}>Happy birthday, {user.name.split(' ')[0]}! 🎂</Copy><Copy color={theme.muted}>Have a great day. Friends can send you a wish today.</Copy></View>}
+      {ownBirthday&&<View style={{gap:4}}><Copy size={19} weight={800}>Happy birthday, {displayHandle(user)}! 🎂</Copy><Copy color={theme.muted}>Have a great day. Friends can send you a wish today.</Copy></View>}
       {birthdayPeople.length>0&&<>{section('Birthdays today')}{birthdayPeople.map(person=><View key={person.id} style={{...row,flexWrap:'wrap'}}>
         <Avatar person={person}/><View style={{flex:1,minWidth:120}}><PersonName person={person}/><Copy size={12} color={theme.muted}>{person.detail}</Copy></View>
         <View style={{...row,gap:4}}>{['🎉','✨','💪'].map(wish=><Button key={wish} label={wishedAlready(person.id)?'✓':wish} variant="secondary" disabled={busy||wishedAlready(person.id)} onPress={()=>void wishBirthday(person,wish+' Happy birthday!')}/>)}</View>
@@ -1992,7 +2059,7 @@ export default function App(props:Props){
     </Card>}
     {!demo&&!!token&&!user.dob&&<Card>{section('Add your birthday')}<Copy color={theme.muted}>Friends can wish you a happy birthday. Only the day and month are shown to others.</Copy><BirthdayFields value={birthDraft} onChange={setBirthDraft}/><Button label="Save birthday" disabled={busy||!birthIso(birthDraft)} onPress={()=>void saveBirthday()}/></Card>}
     <Segmented options={['For you','Following']} selected={followingOnly?'Following':'For you'} onSelect={value=>setFollowingOnly(value==='Following')}/>
-    {feedError?failure:loading?<Loading/>:displayedPosts.length?displayedPosts.map(post=><PostCard key={post.id} post={post} onReact={react} onOverlay={selectOverlay} onProfile={showProfile} onArticle={id=>selectOverlay({kind:'article',articleId:id})} onQuote={startQuote} onInvite={(item,accept)=>void answerInvite(item,accept)}/>):<Empty title={followingOnly?'Your following feed is empty':'Start the conversation'} detail={followingOnly?'Follow classmates to see their posts here.':'Share the first post with your classmates.'} action={followingOnly?'Find people':'Create post'} onPress={followingOnly?()=>open('Explore'):compose}/>}
+    {feedError?failure:loading?<Loading/>:displayedPosts.length?displayedPosts.flatMap((post,index)=>[<PostCard key={post.id} post={post} onReact={react} onOverlay={selectOverlay} onProfile={showProfile} onArticle={id=>selectOverlay({kind:'article',articleId:id})} onQuote={startQuote} onInvite={(item,accept)=>void answerInvite(item,accept)}/>,...((index+1)%5===0?[<AdSlot key={'ad:'+post.id} placement="home"/>]:[])]):<Empty title={followingOnly?'Your following feed is empty':'Start the conversation'} detail={followingOnly?'Follow classmates to see their posts here.':'Share the first post with your classmates.'} action={followingOnly?'Find people':'Create post'} onPress={followingOnly?()=>open('Explore'):compose}/>}
     {!demo&&!feedError&&!loading&&feedHasMore&&<Button label={feedLoadingMore?'Loading posts…':'Load older posts'} variant="secondary" disabled={feedLoadingMore} onPress={()=>void loadOlderPosts()}/>}
     {demo&&!followingOnly&&<View style={{...row,flexWrap:'wrap'}}>
       <Button label="Birthdays" leading="gift" variant="secondary" onPress={()=>open('Birthdays')}/>
@@ -2005,11 +2072,12 @@ export default function App(props:Props){
     {section(query?'Search results':'Suggested for you')}
     {searchError?<Empty title="Search unavailable" detail={searchError} action="Try again" onPress={()=>setRetry(n=>n+1)}/>:searching?<Loading/>:displayedPeople.length?displayedPeople.map(person=><Card key={person.id} style={spread}><Pressable accessibilityRole="button" accessibilityLabel={'Open '+displayHandle(person)+' profile'} onPress={()=>showProfile(person)} style={{...row,flex:1}}><Avatar person={person}/><View style={{flex:1}}><PersonName person={person}/><Copy color={theme.muted} size={12}>{person.detail}</Copy></View></Pressable><Button label={follows[person.id]?'Following':'followsViewer' in person&&person.followsViewer?'Follow back':'Follow'} variant={follows[person.id]?'secondary':'primary'} onPress={()=>void follow(person)}/></Card>):<Empty title="No results" detail={query?'Try a different name or clear the search.':'Classmates will appear here after they sign up.'}/>}
   </>
-  const learning=<Learning featured={featuredLesson} done={completedLessons} onLesson={openLesson} onPractice={openPractice} onTimer={()=>open('Study timer')} onProgress={()=>open('Progress')}/>
   const play=<>
+    {section('Play')}
     <FeatureCard glyph="trophy" title="Quiz Duel" description="Race through questions and win XP." action="Play quiz" onPress={startQuiz}/>
     <ScreenLinks items={ [['Games','game'],...(demo?[['Leaderboard','trophy'] as const,['Rewards','gift'] as const]:[])] } open={open}/>
   </>
+  const learning=<Learning featured={featuredLesson} done={completedLessons} onLesson={openLesson} onPractice={openPractice} onTimer={()=>open('Study timer')} onProgress={()=>open('Progress')} play={play}/>
   const roomList=rooms.filter(r=>inboxTab==='Chats'?!r.person.group:inboxTab==='Groups'?r.person.group:false)
   const groupChoices=groupPeople.filter(person=>(person.name+' '+displayHandle(person)).toLowerCase().includes(groupQuery.trim().toLowerCase()))
   const inbox=<>
@@ -2018,6 +2086,17 @@ export default function App(props:Props){
     {demo&&inboxTab==='Chats'&&<Card>{section('Active now')}<View style={row}>{[people[0],people[1],people[2]].map(person=><Pressable key={person.id} accessibilityRole="button" accessibilityLabel={'Message '+person.name} onPress={()=>void messagePerson(person)}><Avatar person={person} ring size={42}/></Pressable>)}</View></Card>}
     {feedError&&!rooms.length?failure:roomsLoading&&!rooms.length?<Loading/>:roomList.length?<>{roomList.map(r=><Motion key={r.id} reduced={reduced} distance={4}><Pressable accessibilityRole="button" accessibilityLabel={'Open conversation with '+displayHandle(r.person)+(r.unreadCount?`, ${r.unreadCount} unread messages`:'')} onPress={()=>openRoom(r)}><Card style={{...row,minHeight:78}}><Avatar person={r.person} size={50}/><View style={{flex:1,minWidth:0,gap:3}}><View style={spread}><PersonName person={r.person}/><View style={{...row,gap:7}}>{r.lastActivityAt&&<Copy color={r.unreadCount?theme.purple:theme.muted} size={11} weight={r.unreadCount?800:500}>{shortTime(r.lastActivityAt)}</Copy>}{Boolean(r.unreadCount)&&<View style={{minWidth:22,height:22,paddingHorizontal:6,borderRadius:11,alignItems:'center',justifyContent:'center',backgroundColor:'#E64661'}}><Copy color="#FFFFFF" size={10} weight={800}>{r.unreadCount!>99?'99+':r.unreadCount}</Copy></View>}</View></View><Copy color={r.unreadCount?theme.text:theme.muted} size={12} weight={r.unreadCount?800:500}>{chats[r.id]?.at(-1)?.body??r.lastActivity??'Open conversation'}</Copy>{r.streak&&<View style={{...row,gap:5}}><Copy size={12}>🔥</Copy><Copy size={11} weight={800} color={theme.purple}>{r.streak.status==='pending'?'Streak pending':r.streak.count+' day streak'} · {streakRemaining(r.streak.expiresAt)}</Copy></View>}</View></Card></Pressable></Motion>)}{roomsNextCursor&&(inboxTab==='Chats'||inboxTab==='Groups')&&<Button label={roomsLoadingMore?'Loading conversations…':inboxTab==='Groups'?'Load more groups':'Load more conversations'} variant="secondary" disabled={roomsLoadingMore} onPress={()=>void loadMoreRooms()}/>}</>:roomsNextCursor&&(inboxTab==='Chats'||inboxTab==='Groups')?<Button label={roomsLoadingMore?'Loading conversations…':inboxTab==='Groups'?'Load more groups':'Load more conversations'} variant="secondary" disabled={roomsLoadingMore} onPress={()=>void loadMoreRooms()}/>:<Empty title={inboxTab==='Chats'?'No messages yet':inboxTab==='Groups'?'No groups yet':'No message requests'} detail={inboxTab==='Chats'?'Find a classmate and start a chat.':inboxTab==='Groups'?'Use the New group button above to create your first group.':'New requests will appear here.'} action={inboxTab==='Chats'?'Find people':undefined} onPress={()=>open('Explore')}/>}
   </>
+  const roomMessageCount=room?chats[room.id]?.length??0:0
+  useEffect(()=>{
+    const added=roomMessageCount-seenMessageCount.current
+    seenMessageCount.current=roomMessageCount
+    if(added>0&&page==='Chat'&&!stickToChatEnd.current&&!initialChatScroll.current)setMissedMessages(count=>count+added)
+  },[roomMessageCount,page])
+  useEffect(()=>{setAwayFromEnd(false);setMissedMessages(0);seenMessageCount.current=roomMessageCount},[room?.id])
+  const typingList=room?Object.entries(peerTyping):[]
+  const typingState:'typing'|'recording'|null=typingList.some(([,state])=>state==='recording')?'recording':typingList.length?'typing':null
+  const typingNames=room?.person.group?[...new Set(typingList.map(([id])=>{const author=(chats[room.id]??[]).find(note=>note.author.id===id)?.author;return author?displayHandle(author):'Someone'}))]:[]
+  const typingText=!typingState?'':(typingNames.length>2?'Several people are ':typingNames.length?typingNames.join(' and ')+(typingNames.length>1?' are ':' is '):'')+(typingState==='recording'?'recording a voice note…':'typing…')
   const lastOwnMessageId=room?[...(chats[room.id]??[])].reverse().find(note=>!note.call&&note.author.id===user.id)?.id:undefined
   const chat=room&&<>
     {!room.person.group&&!demo&&callMedia&&deviceNotifications!=='granted'&&props.requestNotifications&&<View style={{alignItems:'center'}}><Button label="Enable call alerts" variant="plain" onPress={()=>void enableDeviceNotifications()}/></View>}
@@ -2040,17 +2119,18 @@ export default function App(props:Props){
         {item.reply&&<ReplyPreview reply={item.reply} own={own}/>}
         {!!item.body&&<LinkedText color={own?'#fff':theme.text} linkColor={own?lime:theme.purple}>{item.body}</LinkedText>}
         {item.chatMedia&&<View style={{gap:7,minWidth:220}}>
-          {item.chatMedia.kind==='image'?<Image accessibilityLabel="Chat photo" source={{uri:item.chatMedia.url}} resizeMode="cover" style={{width:260,maxWidth:'100%',height:220,borderRadius:13}}/>:item.chatMedia.kind==='video'?(Platform.OS==='web'?React.createElement('video',{src:item.chatMedia.url,controls:true,playsInline:true,style:{width:'100%',maxHeight:280,borderRadius:13,backgroundColor:'#000'}}):props.renderVideo?<props.renderVideo uri={item.chatMedia.url}/>:<Copy color={own?'#fff':theme.text}>Video</Copy>):Platform.OS==='web'?React.createElement('audio',{src:item.chatMedia.url,controls:true,style:{width:'100%'}}):props.renderAudio?<props.renderAudio uri={item.chatMedia.url}/>:<Copy color={own?'#fff':theme.text}>Voice note</Copy>}
+          {item.chatMedia.kind==='image'?<ImageViewer uri={item.chatMedia.url} label="chat photo" style={{maxWidth:'100%'}}><Image accessibilityLabel="Chat photo" source={{uri:item.chatMedia.url}} resizeMode="cover" style={{width:260,maxWidth:'100%',height:220,borderRadius:13}}/></ImageViewer>:item.chatMedia.kind==='video'?(Platform.OS==='web'?React.createElement('video',{src:item.chatMedia.url,controls:true,playsInline:true,style:{width:'100%',maxHeight:280,borderRadius:13,backgroundColor:'#000'}}):props.renderVideo?<props.renderVideo uri={item.chatMedia.url}/>:<Copy color={own?'#fff':theme.text}>Video</Copy>):Platform.OS==='web'?React.createElement('audio',{src:item.chatMedia.url,controls:true,style:{width:'100%'}}):props.renderAudio?<props.renderAudio uri={item.chatMedia.url}/>:<Copy color={own?'#fff':theme.text}>Voice note</Copy>}
           {props.saveMedia&&<Button label="Save to device" variant="plain" textColor={own?'#fff':undefined} onPress={()=>void saveChatMedia(item)}/>}
         </View>}
         {item.viewOnce&&<Pressable accessibilityRole="button" disabled={own||item.viewOnce.opened||!item.viewOnce.canOpen||busy} onPress={()=>void openViewOnce(item)} style={{...row,minHeight:48,paddingHorizontal:10,borderRadius:13,backgroundColor:own?'#FFFFFF20':theme.chip}}><Icon name={item.viewOnce.kind==='video'?'vid':'image'} color={own?'#fff':theme.purple}/><View style={{flex:1}}><Copy color={own?'#fff':theme.text} weight={800}>{item.viewOnce.opened?'Opened':own?'View once sent':'Tap to view once'}</Copy><Copy color={own?'#FFFFFFCC':theme.muted} size={11}>{item.viewOnce.kind==='video'?'Video · up to 10 seconds':'Photo'}</Copy></View></Pressable>}
         {!!item.editedAt&&<Copy size={10} color={own?'#FFFFFFCC':theme.muted}>Edited</Copy>}
-        {own&&lastOwnMessageId===item.id&&<Copy size={11} color="#FFFFFFCC">{item.readAt?'Seen · '+shortTime(item.readAt):'Sent'}</Copy>}
+        {own&&lastOwnMessageId===item.id&&<MessageReceipt status={item.id.startsWith('pending-')?'sending':item.readAt?'seen':'sent'} entering={!!item.createdAt&&Math.abs(Date.now()-Date.parse(item.createdAt))<4000} hint={item.readAt?'Seen '+shortTime(item.readAt):undefined}/>}
         {own&&verifiedBenefits&&<View style={{...row,gap:16,flexWrap:'wrap',borderTopWidth:1,borderTopColor:'#FFFFFF2E',paddingTop:2}}>{canEdit&&<Pressable accessibilityRole="button" accessibilityLabel="Edit message" onPress={()=>{setComment(item.body);selectOverlay({kind:'editMessage',message:item})}} style={{minHeight:36,justifyContent:'center'}}><Copy size={12} weight={800} color="#FFFFFFD9">Edit</Copy></Pressable>}<Pressable accessibilityRole="button" accessibilityLabel="Delete message" onPress={()=>void deleteMessage(item)} style={{minHeight:36,justifyContent:'center'}}><Copy size={12} weight={800} color="#FFFFFFD9">Delete</Copy></Pressable></View>}
       </View>
       <ReactionChips reactions={item.reactions} viewer={user.id} own={own} onToggle={emoji=>void reactToMessage(item,item.reactions?.some(entry=>entry.userId===user.id&&entry.emoji===emoji)?null:emoji)}/>
       </SwipeToReply>
     })())}
+    {typingState&&<TypingBubble state={typingState} label={typingText}/>}
     {!room.person.group&&verifiedBenefits&&!streak&&<Card style={{...row,backgroundColor:'#F4FFD7',borderColor:lime,borderWidth:2}}><View style={{width:46,height:46,borderRadius:23,backgroundColor:lime,alignItems:'center',justifyContent:'center'}}><Copy size={23}>🔥</Copy></View><View style={{flex:1,gap:3}}><Copy color="#25163F" size={17} weight={800}>Start a streak</Copy><Copy size={12} color="#5A4C70">Message each other daily and unlock milestones.</Copy></View><Button label="Start" variant="fun" disabled={busy} onPress={()=>void startStreak()}/></Card>}
     {!room.person.group&&streak&&<Card style={{...row,backgroundColor:theme.chip,borderColor:lime}}><Copy size={24}>🔥</Copy><View style={{flex:1,gap:3}}><Copy weight={800}>{streak.status==='pending'?(streak.startedBy&&streak.startedBy!==user.id?displayHandle(room.person)+' started a streak':'Streak invitation sent'):streak.count+' day streak'}</Copy><Copy size={12} color={theme.muted}>{streak.status==='pending'?(streak.startedBy&&streak.startedBy!==user.id?'Reply within 24 hours to start it · ':'Waiting for '+displayHandle(room.person)+' to reply · '):streak.nextMilestone?streak.nextMilestone-streak.count+' days to the '+streak.nextMilestone+'-day milestone · ':''}{streakRemaining(streak.expiresAt)}</Copy></View></Card>}
     {!messageLoading&&!(chats[room.id]?.length)&&!feedError&&<Empty title="Say hello" detail="Messages are visible to both people in this conversation."/>}
@@ -2105,6 +2185,7 @@ export default function App(props:Props){
     <Card>{section('Appearance')}<View style={row}>{(['light','dark','system'] as const).map(mode=><Button key={mode} label={mode[0].toUpperCase()+mode.slice(1)} variant={appearance===mode?'primary':'secondary'} onPress={()=>setAppearance(mode)}/>)}</View></Card>
     <Card>{section('Notifications')}<Button label={notifications?'In-app notifications on':'In-app notifications off'} variant="secondary" onPress={()=>{setNotifications(!notifications);setUnread(!notifications&&demo)}}/>{props.requestNotifications&&<Button label={deviceNotifications==='granted'?'Device notifications enabled':'Enable device notifications'} variant="secondary" disabled={deviceNotifications==='granted'} onPress={()=>void enableDeviceNotifications()}/>} {!demo&&<><View style={{...row,alignItems:'flex-start'}}><View style={{flex:1}}><Field label="Quiet hours start" placeholder="22:00" value={quietStart} onChangeText={setQuietStart} maxLength={5}/></View><View style={{flex:1}}><Field label="Quiet hours end" placeholder="07:00" value={quietEnd} onChangeText={setQuietEnd} maxLength={5}/></View></View><Button label="Save notification preferences" variant="secondary" onPress={()=>void saveNotificationPreferences()}/></>}<Copy size={12} color={theme.muted}>{deviceNotifications==='denied'?'Allow notifications in your browser or phone settings, then try again.':'Get alerts for messages and activity when dameen is in the background.'}</Copy></Card>
     {demo&&<Card>{section('Privacy and safety')}<Copy color={theme.muted}>Try the activity status control in this preview.</Copy><Button label={quietMode?'Show my activity status':'Hide my activity status'} variant="secondary" onPress={()=>setQuietMode(!quietMode)}/></Card>}
+    <Card>{section('Legal and privacy')}<Button label="Privacy Policy" variant="secondary" onPress={()=>openLegal('/privacy/')}/><Button label="Terms of Service" variant="secondary" onPress={()=>openLegal('/terms/')}/><Button label="Delete my account" variant="secondary" onPress={()=>openLegal('/delete-account/')}/></Card>
     {demo&&<ScreenLinks items={ [['Screen states','settings'],['Design system','image'],['Logo board','image']] } open={open}/>}
     {(demo||user.isAdmin)&&<Button label="Admin dashboard" leading="settings" variant="secondary" onPress={()=>open('Admin')}/>}
     <Button label="Log out" variant="danger" onPress={()=>void logout()}/>
@@ -2118,7 +2199,7 @@ export default function App(props:Props){
     posts:posts.length,comments:posts.reduce((sum,post)=>sum+post.comments,0),
     likes:posts.reduce((sum,post)=>sum+post.likes,0),reposts:posts.reduce((sum,post)=>sum+post.reposts,0),
     follows:Object.values(follows).filter(Boolean).length,messages:Object.values(chats).reduce((sum,room)=>sum+room.length,0),
-    activity:posts.slice(0,8).map((post,index)=>({id:post.id,name:post.author.name,kind:'post',created:Date.now()-index*3600000,excerpt:post.body})),
+    activity:posts.slice(0,8).map((post,index)=>({id:post.id,name:displayHandle(post.author),kind:'post',created:Date.now()-index*3600000,excerpt:post.body})),
   }
   function changeDemoAccount(id:string,role:Role,verified:boolean,teacher:boolean){
     const existing=demoAccounts.find(account=>account.person.id===id)
@@ -2128,7 +2209,7 @@ export default function App(props:Props){
     setPosts(previous=>previous.map(post=>post.author.id===id?{...post,author:person}:post))
   }
   const content:Partial<Record<Page,React.ReactNode>>={
-    Home:home,Explore:explore,Learn:learning,Play:play,Messages:inbox,Chat:chat,Profile:profileContent,Settings:settings,
+    Home:home,Explore:explore,Learn:learning,Messages:inbox,Chat:chat,Profile:profileContent,Settings:settings,
     Lesson:<StudyLesson key={lessonId} id={lessonId} done={completedLessons.includes(lessonId)} onComplete={completeLesson}/>,
     Progress:<LearningProgress done={completedLessons} error={learningError} retry={()=>setLearningRetry(n=>n+1)} open={openLesson} practice={practiceStats} onPractice={openPractice}/>,
     Practice:<Practice key={practiceTopic} topic={practiceTopic} onSave={savePractice}/>,
@@ -2136,7 +2217,7 @@ export default function App(props:Props){
     Press:<Suspense fallback={<Loading/>}><Press base={base} token={token} demo={demo} initialArticle={pressArticle} onSeen={()=>setPressUnread(0)}/></Suspense>,
     Admin:(demo||user.isAdmin)&&<Suspense fallback={<Loading/>}><Admin base={base} token={token}
       sample={demo?{overview:demoOverview,accounts:demoAccounts}:undefined} onSampleChange={changeDemoAccount}/></Suspense>,
-    Notifications:demo&&notifications?<Card><View style={row}><Avatar person={people[1]}/><View style={{flex:1}}><Copy weight={800}>Tobi A. liked your post</Copy><Copy color={theme.muted} size={12}>Today</Copy></View></View><View style={row}><Avatar person={people[4]}/><View style={{flex:1}}><Copy weight={800}>Code Club shared a new post</Copy><Copy color={theme.muted} size={12}>Yesterday</Copy></View></View></Card>:notificationsLoading?<Loading/>:notificationItems.length?<View style={stack}>{notificationItems.map(item=><Pressable key={item.id} accessibilityRole="button" onPress={()=>void openNotification(item)} style={{...row,alignItems:'flex-start',padding:13,borderRadius:16,borderWidth:1,borderColor:theme.border,backgroundColor:item.read?theme.card:theme.chip}}>{item.actor?<Avatar person={item.actor} size={42}/>:<IconTile name="bell" size={42}/>}<View style={{flex:1,gap:3}}><Copy weight={item.read?600:800}>{item.body}</Copy><Copy size={12} color={theme.muted}>{shortTime(item.created)}</Copy></View></Pressable>)}<View style={{...row,justifyContent:'space-between',flexWrap:'wrap'}}><Button label="Mark all as read" variant="secondary" onPress={()=>{void call('/notifications/read-all',{method:'PUT'});setNotificationItems(previous=>previous.map(item=>({...item,read:true})));setUnread(false)}}/><View style={row}>{notificationHistory.length>0&&<Button label="Previous" variant="plain" onPress={()=>{const previous=[...notificationHistory];setNotificationCursor(previous.pop()??'');setNotificationHistory(previous)}}/>}{notificationNextCursor&&<Button label="Next" variant="secondary" onPress={()=>{setNotificationHistory(previous=>[...previous,notificationCursor]);setNotificationCursor(notificationNextCursor)}}/>}</View></View><Copy center size={12} color={theme.muted}>Page {notificationHistory.length+1}</Copy></View>:<Empty title="You’re all caught up" detail="New activity will appear here."/>,
+    Notifications:demo&&notifications?<Card><View style={row}><Avatar person={people[1]}/><View style={{flex:1}}><Copy weight={800}>Tobi A. liked your post</Copy><Copy color={theme.muted} size={12}>Today</Copy></View></View><View style={row}><Avatar person={people[4]}/><View style={{flex:1}}><Copy weight={800}>Code Club shared a new post</Copy><Copy color={theme.muted} size={12}>Yesterday</Copy></View></View></Card>:notificationsLoading?<Loading/>:notificationItems.length?<View style={stack}>{notificationItems.map(item=><Pressable key={item.id} accessibilityRole="button" onPress={()=>void openNotification(item)} style={{...row,alignItems:'flex-start',padding:13,borderRadius:16,borderWidth:1,borderColor:theme.border,backgroundColor:item.read?theme.card:theme.chip}}>{item.actor?<Avatar person={item.actor} size={42}/>:<IconTile name="bell" size={42}/>}<View style={{flex:1,gap:3}}><Copy weight={item.read?600:800}>{item.actor?displayHandle(item.actor)+' ':''}{item.body}</Copy><Copy size={12} color={theme.muted}>{shortTime(item.created)}</Copy></View></Pressable>)}<View style={{...row,justifyContent:'space-between',flexWrap:'wrap'}}><Button label="Mark all as read" variant="secondary" onPress={()=>{void call('/notifications/read-all',{method:'PUT'});setNotificationItems(previous=>previous.map(item=>({...item,read:true})));setUnread(false)}}/><View style={row}>{notificationHistory.length>0&&<Button label="Previous" variant="plain" onPress={()=>{const previous=[...notificationHistory];setNotificationCursor(previous.pop()??'');setNotificationHistory(previous)}}/>}{notificationNextCursor&&<Button label="Next" variant="secondary" onPress={()=>{setNotificationHistory(previous=>[...previous,notificationCursor]);setNotificationCursor(notificationNextCursor)}}/>}</View></View><Copy center size={12} color={theme.muted}>Page {notificationHistory.length+1}</Copy></View>:<Empty title="You’re all caught up" detail="New activity will appear here."/>,
   }
   let sheet:React.ReactNode
   if(overlay?.kind==='connections'){
@@ -2251,7 +2332,7 @@ export default function App(props:Props){
   const storyPosted=demo?(story?.id===user.id?demoOwn?.posted:story?demoPosted[story.id]:undefined):liveItem?Date.parse(liveItem.created):undefined
   const storyExpires=liveItem?Date.parse(liveItem.expires):storyPosted!==undefined?storyPosted+(story?.verified?verifiedStoryLifetime:storyLifetime):undefined
   const storyText=demo?personalStory?.text??(story?.id==='ada'?'Study session after school. Bring your notes!':story?.id==='bello'?'Maths test is on Friday. Revise quadratics!':story?.id==='code'?'Code Club meets on Friday!':'See you at quiz night!'):liveItem?.text??''
-  return <Design.Provider value={{theme,font,reduced,renderIcon:props.renderIcon,renderVideo:props.renderVideo}}><View style={{flex:1,backgroundColor:theme.bg,width:'100%'}}>
+  return <Design.Provider value={{theme,font,reduced,renderIcon:props.renderIcon,renderVideo:props.renderVideo,renderAd:demo?undefined:props.renderAd,adAudience:adAudience(user.dob)}}><View style={{flex:1,backgroundColor:theme.bg,width:'100%'}}>
     {starting?<LoadingScreen/>:stage==='restore'?(restoreError?<View style={{flex:1,justifyContent:'center',padding:24}}><Empty title="Couldn’t reconnect" detail="Check your connection and try again. Your saved session is still on this device." action="Try again" onPress={()=>{setRestoreError(false);setRestoreAttempt(value=>value+1)}}/></View>:<LoadingScreen/>):stage==='intro'?<Intro desktop={desktop} step={step} reduced={reduced} showPublicBrand={Platform.OS==='web'&&!demo} onSkip={()=>setStage('auth')} onNext={()=>step===2?setStage('auth'):setStep(step+1)} onBack={()=>setStep(step-1)}/>:stage==='auth'?<Auth base={base} demo={demo} busy={busy} error={error} submit={authenticate} onGoogle={(mode,username,dob)=>void authenticateWithGoogle(mode,username,dob)} onCancelGoogle={()=>googleRequest.current?.abort()} googlePending={googlePending} onDemo={()=>{setDemoEntered(true);setPosts(initialPosts);setChats(initialChats);setRooms(localRooms);setUnread(true);setMessageUnread(2);setUser(me);setPage('Home');setStage('app')}} reduced={reduced} recovering={recovering} setRecovering={setRecovering}/>:
       <View style={{flex:1,flexDirection:'row',width:'100%',maxWidth:1360,alignSelf:'center'}}>
         {desktop&&page!=='Chat'&&page!=='Messages'&&<View style={{width:222,borderRightWidth:1,borderColor:theme.border,padding:18,gap:5,backgroundColor:theme.card}}>
@@ -2272,7 +2353,7 @@ export default function App(props:Props){
                 <IconButton name="back" label="Go back" onPress={goBack}/>
                 <Pressable accessibilityRole="button" accessibilityLabel={room.person.group?'Open group details':'Open '+displayHandle(room.person)+' profile'} onPress={()=>room.person.group?void openGroupSettings():showProfile(room.person)} style={{...row,flex:1,minWidth:0}}>
                   <Avatar person={room.person} size={39}/>
-                  <View style={{flex:1,minWidth:0}}><PersonName person={room.person}/><Copy color={theme.muted} size={11}>{demo?'Active now':presenceById[room.person.id]?.online?'Online':presenceById[room.person.id]?.lastSeen?'Last seen '+shortTime(presenceById[room.person.id]!.lastSeen!):'Away'}</Copy></View>
+                  <View style={{flex:1,minWidth:0}}><PersonName person={room.person}/>{typingText?<Copy color={theme.purple} weight={800} size={11}>{typingText}</Copy>:<Copy color={theme.muted} size={11}>{demo?'Active now':presenceById[room.person.id]?.online?'Online':presenceById[room.person.id]?.lastSeen?'Last seen '+shortTime(presenceById[room.person.id]!.lastSeen!):'Away'}</Copy>}</View>
                 </Pressable>
               </View>
               <View style={{...row,gap:0}}>
@@ -2293,7 +2374,8 @@ export default function App(props:Props){
             </>}
           </View>
           {Platform.OS==='web'&&refreshing&&<RefreshIndicator reduced={reduced} color={theme.purple}/>}
-          <ScrollView key={page==='Chat'?'chat:'+room?.id:page==='Profile'?'profile:'+profile.id:page} ref={scroll} testID="main-scroll" style={{flex:1}} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+          {page==='Peek'&&<View style={{flex:1}}><PeekScreen call={call} user={user} verified={verifiedBenefits} demo={demo} focusId={peekFocus} pickMedia={props.pickMedia} pickCamera={props.pickCamera} renderReel={props.renderReel} share={props.share} notify={notify} fail={fail} onProfile={showProfile}/><AdSlot placement="peek"/></View>}
+          {page!=='Peek'&&<ScrollView key={page==='Chat'?'chat:'+room?.id:page==='Profile'?'profile:'+profile.id:page} ref={scroll} testID="main-scroll" style={{flex:1}} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
             refreshControl={Platform.OS==='web'?undefined:<RefreshControl refreshing={refreshing} onRefresh={()=>void refreshPage()} tintColor={theme.purple} colors={[theme.purple]}/>}
             onTouchStart={event=>{
               if(Platform.OS!=='web'||pageScroll.current>2)return
@@ -2312,15 +2394,28 @@ export default function App(props:Props){
                 pageScroll.current=Math.max(0,contentOffset.y)
                 if(tabs.some(([tab])=>tab===page))scrollOffsets.current[page]=pageScroll.current
               }
-              if(page==='Chat'&&!initialChatScroll.current)stickToChatEnd.current=contentSize.height-layoutMeasurement.height-contentOffset.y<80
+              if(page==='Chat'&&!initialChatScroll.current&&Date.now()>autoScrollUntil.current){
+                const nearEnd=contentSize.height-layoutMeasurement.height-contentOffset.y<80
+                stickToChatEnd.current=nearEnd
+                setAwayFromEnd(contentSize.height-layoutMeasurement.height-contentOffset.y>160)
+                if(nearEnd)setMissedMessages(0)
+              }
             }} onContentSizeChange={()=>{
               if(page==='Chat'&&stickToChatEnd.current){
+                autoScrollUntil.current=Date.now()+700
                 scroll.current?.scrollToEnd({animated:!initialChatScroll.current&&!reduced})
                 if(room&&(chats[room.id]?.length??0)>0)initialChatScroll.current=false
               }else restorePageScroll()
             }}
             contentContainerStyle={{padding:desktop?20:13,gap:page==='Chat'?9:16,width:'100%',maxWidth:page==='Chat'?desktop?900:undefined:640,alignSelf:'center'}}>
-            <Motion key={page==='Chat'?'chat:'+room?.id:page} reduced={reduced} distance={page==='Chat'?5:8} style={stack}>{content[page]??<Suspense fallback={<LoadingScreen compact/>}><FeatureScreen key={page} page={page as ExtraPage} open={open} demo={demo} user={user} startQuiz={startQuiz} completed={completedLessons.length>0} wish={()=>selectOverlay({kind:'wish'})} wishes={wishes} incomingCall={()=>selectOverlay({kind:'call',video:false,person:people[0],ringing:true,incoming:true})}/></Suspense>}</Motion></ScrollView>
+            <Motion key={page==='Chat'?'chat:'+room?.id:page} reduced={reduced} distance={page==='Chat'?5:8} style={stack}>{content[page]??<Suspense fallback={<LoadingScreen compact/>}><FeatureScreen key={page} page={page as ExtraPage} open={open} demo={demo} user={user} startQuiz={startQuiz} completed={completedLessons.length>0} wish={()=>selectOverlay({kind:'wish'})} wishes={wishes} incomingCall={()=>selectOverlay({kind:'call',video:false,person:people[0],ringing:true,incoming:true})}/></Suspense>}</Motion>{(page==='Explore'||page==='Learn')&&<AdSlot placement={page==='Explore'?'explore':'learn'}/>}</ScrollView>}
+          {page==='Chat'&&awayFromEnd&&<View pointerEvents="box-none" style={{height:0,zIndex:5,alignItems:'center'}}>
+            <Pressable accessibilityRole="button" accessibilityLabel={missedMessages?missedMessages+' new messages, jump to latest':'Jump to latest message'} onPress={()=>{stickToChatEnd.current=true;setMissedMessages(0);setAwayFromEnd(false);autoScrollUntil.current=Date.now()+700;scroll.current?.scrollToEnd({animated:!reduced})}}
+              style={{position:'absolute',bottom:12,flexDirection:'row',alignItems:'center',gap:6,minHeight:40,paddingHorizontal:missedMessages?15:11,borderRadius:20,backgroundColor:theme.purple,shadowColor:'#000',shadowOpacity:.22,shadowRadius:8,shadowOffset:{width:0,height:3},elevation:5}}>
+              {missedMessages>0&&<Copy color="#fff" weight={800} size={13}>{missedMessages>9?'9+':missedMessages} new</Copy>}
+              <View style={{transform:[{rotate:'90deg'}]}}><Icon name="arrow" size={17} color="#fff" strong/></View>
+            </Pressable>
+          </View>}
           {page==='Chat'&&<KeyboardAvoidingView behavior="padding" style={{paddingBottom:keyboardInset}}>
             {chatTools&&<View style={{...row,flexWrap:'wrap',paddingHorizontal:12,paddingTop:9,backgroundColor:theme.card}}>
               <Button label="Gallery" leading="image" variant="secondary" onPress={()=>void pickChatMedia('gallery',false)}/>
@@ -2333,8 +2428,8 @@ export default function App(props:Props){
             {chatMedia&&<View style={{...row,paddingHorizontal:14,paddingTop:8,backgroundColor:theme.card}}><Icon name={chatMedia.kind==='audio'?'mic':chatMedia.kind==='video'?'vid':'image'} color={theme.purple}/><View style={{flex:1}}><Copy weight={800}>{chatViewOnce?'View once ':''}{chatMedia.kind==='audio'?'voice note':chatMedia.kind}</Copy><Copy size={11} color={theme.muted}>Compressed and ready to send</Copy></View><IconButton name="close" label="Remove chat media" onPress={()=>{setChatMedia(null);setChatViewOnce(false)}}/></View>}
             <View style={{...row,paddingHorizontal:12,paddingVertical:9,borderTopWidth:1,borderColor:theme.border,backgroundColor:theme.card}}>
               {props.pickMedia&&<IconButton name={chatTools?'close':'plus'} label={chatTools?'Close media tools':'Add media'} active={chatTools} onPress={()=>setChatTools(value=>!value)}/>}
-              <View style={{flex:1,minWidth:0,borderRadius:23,backgroundColor:theme.chip,borderWidth:1,borderColor:theme.border}}>
-                <ChatInput draft={messageDraft} setter={composerSet} onChange={value=>{messageDraft.current=value;setHasMessage(!!value.trim())}}/>
+              <View {...focusRing} style={{flex:1,minWidth:0,borderRadius:23,backgroundColor:theme.chip,borderWidth:1,borderColor:theme.border}}>
+                {voiceRecording?<RecordingStrip/>:<ChatInput draft={messageDraft} setter={composerSet} onChange={value=>{messageDraft.current=value;setHasMessage(!!value.trim());noteTyping(value)}}/>}
               </View>
               {props.voiceRecorder&&<IconButton name={voiceRecording?'micOff':'mic'} label={voiceRecording?'Stop voice-note recording':'Record voice note'} active={voiceRecording} onPress={()=>void toggleVoiceNote()}/>}
               <View style={{opacity:busy||(!hasMessage&&!chatMedia)?.5:1}}><IconButton name="send" label="Send" solid onPress={()=>void send()}/></View>

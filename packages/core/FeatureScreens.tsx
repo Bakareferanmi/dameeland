@@ -3,7 +3,7 @@ import {View} from 'react-native'
 import WhotGame from './WhotGame'
 import LudoGame from './LudoGame'
 import {lime,people,type Person} from './index'
-import {Avatar,Button,Card,Copy,Field,IconTile,Logo,PersonName,ScreenLinks,Segmented,row,spread,stack,useDesign,type Glyph} from './ui'
+import {Avatar,Button,Card,Copy,Field,IconTile,Logo,PersonName,ScreenLinks,Segmented,displayHandle,row,spread,stack,useDesign,type Glyph} from './ui'
 
 export type ExtraPage='Leaderboard'|'Lesson'|'Teacher dashboard'|'Study timer'|'Progress'|'Games'|'Rewards'|'Birthdays'|'Birthday wall'|'Birthday celebration'|'Events'|'Screen states'|'Design system'|'Logo board'
 type Open=(page:ExtraPage)=>void
@@ -136,7 +136,7 @@ export default function FeatureScreen({page,open,demo,user,startQuiz,completed,w
       <Button label="Write a wish" onPress={wish}/>
     </>
     case 'Birthday celebration':return <>
-      <FeatureIntro title={`Happy birthday, ${user.name}!`} detail="Your birthday badge and 100 coins are ready in this preview." glyph="gift"/>
+      <FeatureIntro title={`Happy birthday, ${displayHandle(user)}!`} detail="Your birthday badge and 100 coins are ready in this preview." glyph="gift"/>
       <Card><IconTile name="trophy" size={46}/><Copy size={20} weight={800}>Birthday badge</Copy><Button label={claimed?'Birthday reward claimed':'Claim birthday reward'} disabled={claimed} onPress={()=>setClaimed(true)}/></Card>
     </>
     case 'Screen states':return <View style={stack}>

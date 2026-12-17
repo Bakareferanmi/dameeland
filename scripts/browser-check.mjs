@@ -75,7 +75,7 @@ try{
   await button('Comments').first().click()
   await button('Like comment').first().click()
   await visible(button('Unlike comment'))
-  await button('Reply').first().click()
+  await button('Comment',{exact:true}).first().click()
   await visible(text('Replying to bello'))
   const commentInput=page.getByLabel('Add a comment',{exact:true})
   await commentInput.click()
@@ -135,7 +135,7 @@ try{
   await button('Start mixed practice').click()
   await visible(text('Question 1 of 10'))
   await page.goBack()
-  await button('Play').click()
+  await button('Learn').click()
   await button('Play quiz').click()
   for (const answer of ['4','29','25']){
     await button(answer).click()

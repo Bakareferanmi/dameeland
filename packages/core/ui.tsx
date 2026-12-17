@@ -1,8 +1,11 @@
 import React,{createContext,useContext,useEffect,useRef,useState} from 'react'
-import {Animated,Image,Linking,Platform,Pressable,Text,TextInput,View,type TextInputProps,type ViewStyle} from 'react-native'
+import {Animated,Image,Linking,Modal,Platform,Pressable,Text,TextInput,View,useWindowDimensions,type TextInputProps,type ViewStyle} from 'react-native'
 import {danger,lime,teacherGold,themes,type Person} from './index'
 import {art} from './art'
+import {xmasHat} from './xmasArt'
+import {isChristmas} from './season'
 import {glyphs,type Glyph,type IconRendererProps} from './icons'
+import type {AdAudience,AdRenderer} from './ads'
 
 export type {Glyph,IconRendererProps} from './icons'
 export const Design=createContext({
@@ -11,6 +14,8 @@ export const Design=createContext({
   renderVideo:undefined as React.ComponentType<{uri:string;autoPlay?:boolean;onError?:()=>void}>|undefined,
   font:(weight:number)=>({fontWeight:String(weight) as '500'|'700'|'800'}) as object,
   renderIcon:((_:IconRendererProps)=>null) as React.ComponentType<IconRendererProps>,
+  renderAd:undefined as AdRenderer|undefined,
+  adAudience:'teen' as AdAudience,
 })
 export const useDesign=()=>useContext(Design)
 export const row:ViewStyle={flexDirection:'row',alignItems:'center',gap:10}
@@ -101,12 +106,15 @@ export function Card({children,style}:{children:React.ReactNode;style?:ViewStyle
   return <View style={[{backgroundColor:theme.card,borderColor:theme.border,borderWidth:1,borderRadius:20,padding:16,gap:13},style]}>{children}</View>
 }
 
+/** Web only: marks a rounded field wrapper so the focus ring follows its corners (see apps/web/interactions.css). Ignored on native. */
+export const focusRing:object={dataSet:{focusRing:'true'}}
+
 export function Field({label,glyph,action,onAction,actionLabel,style,onFocus,onBlur,...props}:TextInputProps&{label:string;glyph?:Glyph;action?:Glyph;onAction?:()=>void;actionLabel?:string}){
   const {theme,font}=useDesign()
   const [focused,setFocused]=useState(false)
   return <View style={{gap:7,flexShrink:1}}>
     <Copy size={13} weight={800}>{label}</Copy>
-    <View style={{...row,gap:8,paddingLeft:glyph?13:0,borderRadius:13,borderWidth:1,borderColor:focused?theme.purple:theme.border,backgroundColor:theme.card}}>
+    <View {...focusRing} style={{...row,gap:8,paddingLeft:glyph?13:0,borderRadius:13,borderWidth:1,borderColor:focused?theme.purple:theme.border,backgroundColor:theme.card,opacity:props.editable===false?.6:1}}>
       {glyph&&<Icon name={glyph} color={theme.muted} size={19}/>}
       <TextInput accessibilityLabel={label} placeholderTextColor={theme.muted} {...props}
         onFocus={event=>{setFocused(true);onFocus?.(event)}} onBlur={event=>{setFocused(false);onBlur?.(event)}}
@@ -148,12 +156,17 @@ export function PersonName({person}:{person:Person}){
 export function Logo({variant='brand',size=40}:{variant?:'brand'|'inverse';size?:number}){
   const {theme}=useDesign()
   const uri=variant==='inverse'||theme===themes.dark?art.limeLogo:art.purpleLogo
-  return <Image
+  const mark=<Image
     accessibilityLabel="dameen"
     source={{uri}}
     resizeMode="contain"
     style={{width:size,height:size,flexShrink:0}}
   />
+  if(!isChristmas())return mark
+  return <View style={{width:size,height:size,flexShrink:0}}>
+    {mark}
+    <Image accessible={false} source={{uri:xmasHat}} resizeMode="contain" style={{position:'absolute',left:0,top:0,width:size,height:size}}/>
+  </View>
 }
 
 export function Icon({name,color,size=22,strong=false}:{name:Glyph;color?:string;size?:number;strong?:boolean}){
@@ -187,4 +200,19 @@ export function IconButton({name,label,onPress,active=false,solid=false,count,si
     {count!==undefined&&<Copy color={color} size={12} weight={700}>{count}</Copy>}
     </Animated.View>
   </Pressable>
+}
+
+/** Wraps a picture so tapping it opens the whole picture over a dark backdrop. Tap anywhere, press Close or press Escape to dismiss. */
+export function ImageViewer({uri,label,children,style}:{uri:string;label:string;children:React.ReactNode;style?:ViewStyle}){
+  const [open,setOpen]=useState(false)
+  const {width,height}=useWindowDimensions()
+  return <>
+    <Pressable accessibilityRole="button" accessibilityLabel={'View '+label+' full size'} onPress={()=>setOpen(true)} style={style}>{children}</Pressable>
+    <Modal visible={open} transparent animationType="fade" onRequestClose={()=>setOpen(false)} {...({accessibilityLabel:label+' full view'} as object)}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Close picture" onPress={()=>setOpen(false)} style={{flex:1,backgroundColor:'rgba(8,5,16,.94)',alignItems:'center',justifyContent:'center'}}>
+        <Image accessibilityLabel={label} source={{uri}} resizeMode="contain" style={{width,height:height*.86}}/>
+      </Pressable>
+      <View style={{position:'absolute',top:Platform.OS==='ios'?56:18,right:16}}><IconButton name="close" label="Close picture" onPress={()=>setOpen(false)} solid/></View>
+    </Modal>
+  </>
 }

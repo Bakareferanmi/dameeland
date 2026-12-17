@@ -77,7 +77,7 @@ export function QuoteEmbed({quote,onPress}:{quote:QuotedPost;onPress?:()=>void})
 
 export const replyLabel=(reply:MessageReply)=>reply.body||(reply.kind==='image'?'Photo':reply.kind==='video'?'Video':reply.kind==='audio'?'Voice note':'Message')
 /** The small preview of a message, built from the message itself. Used while replying and in the offline preview. */
-export const replyFromNote=(note:Note):MessageReply=>({id:note.id,authorName:note.author.name,body:note.viewOnce?'View once media':note.body.slice(0,120),kind:note.viewOnce?undefined:note.chatMedia?.kind})
+export const replyFromNote=(note:Note):MessageReply=>({id:note.id,authorName:displayHandle(note.author),body:note.viewOnce?'View once media':note.body.slice(0,120),kind:note.viewOnce?undefined:note.chatMedia?.kind})
 
 /** What a message shows above its text when it replies to another message. */
 export function ReplyPreview({reply,own}:{reply:MessageReply;own:boolean}){

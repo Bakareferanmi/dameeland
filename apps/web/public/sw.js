@@ -1,4 +1,6 @@
 const CACHE_NAME='dameeland-shell-v12'
+// Christmas icon for push notifications. Same dates as packages/core/season.ts (months are 0-based). After 31 Dec the normal icon returns.
+const seasonIcon=()=>{const now=new Date();return now>=new Date(2026,10,30)&&now<new Date(2026,11,31)?'/icon-192-xmas.png':'/icon-192.png'}
 const APP_SHELL='/'
 const OFFLINE_SHELL='<!doctype html><html style="background:#4F25D6"><head><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#6A35F0"><style>html,body{width:100%;height:100%;margin:0;background:#4F25D6}body{display:grid;place-items:center}svg{width:116px;height:116px;animation:p 1.8s ease-in-out infinite}@keyframes p{50%{transform:scale(1.045)}}@media(prefers-reduced-motion:reduce){svg{animation:none}}</style></head><body><svg viewBox="0 0 64 64" aria-label="Opening dameen"><path d="M10 52C10 32 19 18 32 18C45 18 54 32 54 52Q54 54 52 54H12Q10 54 10 52Z" fill="#C8F53F"/><circle cx="24" cy="38" r="8.5" fill="#fff"/><circle cx="40" cy="38" r="8.5" fill="#fff"/><circle cx="26.2" cy="36.2" r="3.7" fill="#1B1233"/><circle cx="42.2" cy="36.2" r="3.7" fill="#1B1233"/></svg></body></html>'
 self.addEventListener('install',event=>{event.waitUntil(caches.open(CACHE_NAME).then(cache=>cache.addAll([APP_SHELL,'/manifest.webmanifest'])).then(()=>self.skipWaiting()))})
@@ -39,7 +41,7 @@ self.addEventListener('fetch',event=>{
 self.addEventListener('push',event=>{
   let payload={title:'dameen',body:'You have new activity.',entityId:null,notificationId:null,kind:null}
   try{if(event.data)payload={...payload,...event.data.json()}}catch{}
-  event.waitUntil(self.registration.showNotification(payload.title,{body:payload.body,icon:'/icon-192.png',badge:'/icon-192.png',requireInteraction:payload.kind==='call',tag:payload.notificationId?'dameeland-'+payload.notificationId:'dameeland-activity',data:{notificationId:payload.notificationId}}))
+  event.waitUntil(self.registration.showNotification(payload.title,{body:payload.body,icon:seasonIcon(),badge:'/icon-192.png',requireInteraction:payload.kind==='call',tag:payload.notificationId?'dameeland-'+payload.notificationId:'dameeland-activity',data:{notificationId:payload.notificationId}}))
 })
 self.addEventListener('notificationclick',event=>{
   event.notification.close()

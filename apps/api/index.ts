@@ -7,7 +7,7 @@ import {bodyLimit} from 'hono/body-limit'
 import {HTTPException} from 'hono/http-exception'
 import {DurableObject} from 'cloudflare:workers'
 import * as webpush from 'web-push'
-import {lessons,passMark,practiceQuestion,practiceTopics,commentGifs,validBirthDate,type BirthdayEntry,storyLimit,storyLifetime,verifiedStoryLimit,verifiedStoryLifetime,storyVideoLimit,verifiedStoryVideoLimit,type Story,type StoryGroup,commentStickers,capitalizeName,initials,normalizeUsername,usernameHint,validUsername,type AdminAccount,type AdminActivity,type AdminDay,type AdminOverview,type CommentAttachment,type FollowPage,type FollowStats,type Person,type Role,extractMentions,maxPostAuthors,messageReactionEmojis,type MessageReply} from '@dameeland/core'
+import {lessons,passMark,practiceQuestion,practiceTopics,commentGifs,validBirthDate,type BirthdayEntry,storyLimit,storyLifetime,verifiedStoryLimit,verifiedStoryLifetime,storyVideoLimit,verifiedStoryVideoLimit,peekVideoLimit,verifiedPeekVideoLimit,peekCaptionMax,peekReportReasons,type Story,type StoryGroup,commentStickers,capitalizeName,initials,normalizeUsername,usernameHint,validUsername,type AdminAccount,type AdminActivity,type AdminDay,type AdminOverview,type CommentAttachment,type FollowPage,type FollowStats,type Person,type Role,extractMentions,maxPostAuthors,messageReactionEmojis,type MessageReply} from '@dameeland/core'
 
 interface Env {DB:D1Database;MEDIA:R2Bucket;STORIES:KVNamespace;ROOMS:DurableObjectNamespace<ChatRoom>;ALLOWED_ORIGIN:string;DISABLE_AUTH_LIMITS?:string;VAPID_PUBLIC_KEY?:string;VAPID_PRIVATE_KEY?:string;VAPID_SUBJECT?:string;GOOGLE_CLIENT_ID?:string;GOOGLE_CLIENT_SECRET?:string;GOOGLE_REDIRECT_URI?:string;ADMIN_USER_IDS?:string;RESEND_API_KEY?:string;RECOVERY_FROM?:string;OWNER_EMAIL?:string;MEDIA_SIGNING_KEY?:string}
 type Account={id:string;email:string;name:string;role:Role;salt:string;password_hash:string;username?:string|null;verified?:number;teacher?:number;dob?:string|null;email_verified?:number}
@@ -44,6 +44,7 @@ async function privateMediaUrl(env:Env,key:string,url:string){
   return link.href
 }
 const person=(user:PublicAccount,url:string):Person=>({id:user.id,name:user.name,username:user.username??undefined,bio:user.bio??undefined,initials:initials(user.name),role:user.role,color:user.role==='tech'?'#CFE8FF':'#FFD9B8',detail:user.teacher?'Teacher':user.role==='tech'?'Tech creator':'Student',teacher:Boolean(user.teacher),birthday:user.dob?user.dob.slice(5):undefined,verified:user.role==='tech'||Boolean(user.verified),avatar:user.avatar_media?mediaUrl(user.avatar_media,url):undefined,cover:user.cover_media?mediaUrl(user.cover_media,url):undefined})
+const handleOf=(user:{id:string;username?:string|null})=>(user.username??'').replace(/^@+/,'')||'member_'+user.id.slice(0,8)
 const readBody=async(request:Request)=>request.json<Record<string,unknown>>().catch(()=>null)
 const time=(date:number)=>new Date(date).toISOString()
 const now=()=>Date.now()
@@ -95,7 +96,7 @@ async function createNotification(env:Env,ctx:WaitContext,db:D1Database,userId:s
   const devices=(await db.prepare('SELECT id,platform,endpoint,token FROM notification_devices WHERE user_id=?').bind(userId).all<PushDevice>()).results
   if(devices.length&&!muted){
     const actor=actorId?await db.prepare('SELECT username FROM users WHERE id=?').bind(actorId).first<{username:string}>():null
-    ctx.waitUntil(sendPush(env,db,devices,kind==='call'?'Incoming call':'dameen',actor?.username?actor.username+' '+body:body,entityId,notificationId,kind))
+    ctx.waitUntil(sendPush(env,db,devices,kind==='call'?'Incoming call':'dameen',actorId?(actor?.username||'member_'+actorId.slice(0,8))+' '+body:body,entityId,notificationId,kind))
   }
 }
 function sendAccountEmail(key:string,from:string,to:string,message:{subject:string;text:string;html?:string;idempotencyKey?:string}){
@@ -186,7 +187,7 @@ app.use('*',async(c,next)=>{authLimitsOff=c.env.DISABLE_AUTH_LIMITS==='true';awa
 app.use('/api/*',async(c,next)=>cors({origin:allowedOrigins(c.env),allowMethods:['GET','POST','PUT','DELETE','OPTIONS'],allowHeaders:['Authorization','Content-Type']})(c,next))
 app.use('/api/*',async(c,next)=>{
   if(c.req.method!=='POST'&&c.req.method!=='PUT')return next()
-  const mediaUpload=c.req.path==='/api/posts'||c.req.path==='/api/stories'||/^\/api\/rooms\/[^/]+\/messages$/.test(c.req.path)
+  const mediaUpload=c.req.path==='/api/posts'||c.req.path==='/api/stories'||c.req.path==='/api/peeks'||/^\/api\/rooms\/[^/]+\/messages$/.test(c.req.path)
   const imageUpload=c.req.path.startsWith('/api/me/photos/')||/^\/api\/posts\/[^/]+\/comments$/.test(c.req.path)||/^\/api\/groups\/[^/]+\/photo$/.test(c.req.path)
   const maxSize=mediaUpload?30000000:imageUpload?5300000:8192
   return bodyLimit({maxSize,onError:()=>{throw new HTTPException(413,{message:'That’s too large to send. Try a smaller file or message.'})}})(c,next)
@@ -208,7 +209,7 @@ app.get('/api/public/posts/:id',async c=>{
   if(!post)return c.json({error:'Post unavailable.'},404)
   const searchPublic=Boolean(post.search_public)
   return c.json({
-    id:post.id,body:post.body,created:time(post.created),searchPublic,handle:post.username,username:post.username||post.name,
+    id:post.id,body:post.body,created:time(post.created),searchPublic,handle:post.username,username:post.username||'',
     avatar:post.avatar_media?mediaUrl(post.avatar_media,c.req.url):undefined,
     image:post.media&&post.media_kind==='image'?mediaUrl(post.media,c.req.url):undefined,
     media:searchPublic&&post.media?new URL('/api/public/post-media/'+post.id,c.req.url).href:undefined,
@@ -460,8 +461,13 @@ async function storedMedia(bucket:R2Bucket,id:string,cacheControl:string,request
   if(range){
     const size=object.size
     let start:number,end:number
-    if('suffix' in range){start=Math.max(0,size-range.suffix);end=size-1}
-    else{start=range.offset??0;end=Math.min(size-1,start+(range.length??size-start)-1)}
+    // R2 can report every key of the range, with the ones that were not asked for set to undefined, so a key being present
+    // does not mean it has a value. Checking only `'suffix' in range` made every ranged reply carry "bytes NaN-…", which browsers reject.
+    const suffix='suffix' in range&&typeof range.suffix==='number'?range.suffix:undefined
+    const offset='offset' in range&&typeof range.offset==='number'?range.offset:0
+    const length='length' in range&&typeof range.length==='number'?range.length:undefined
+    if(suffix!==undefined){start=Math.max(0,size-suffix);end=size-1}
+    else{start=offset;end=Math.min(size-1,start+(length??size-start)-1)}
     headers.set('Content-Range','bytes '+start+'-'+end+'/'+size)
     headers.set('Content-Length',String(end-start+1))
     return new Response(object.body,{status:206,headers})
@@ -469,6 +475,13 @@ async function storedMedia(bucket:R2Bucket,id:string,cacheControl:string,request
   headers.set('Content-Length',String(object.size))
   return new Response(object.body,{headers})
 }
+// The Android installer lives in R2 under one fixed key, so the download link never expires and a new release is just a new upload.
+app.on(['GET','HEAD'],'/api/download/android',async c=>{
+  const object=await c.env.MEDIA.get('app/dameen.apk')
+  if(!object)return c.json({error:'The Android app is not available yet.'},404)
+  const headers=new Headers({'Content-Type':'application/vnd.android.package-archive','Content-Disposition':'attachment; filename="dameen.apk"','Content-Length':String(object.size),'Cache-Control':'public, max-age=300','X-Content-Type-Options':'nosniff'})
+  return new Response(c.req.method==='HEAD'?null:object.body,{headers})
+})
 app.get('/api/media/:id',async c=>{
   const id=c.req.param('id'),exp=c.req.query('exp'),sig=c.req.query('sig')
   if(exp!==undefined||sig!==undefined){
@@ -478,7 +491,7 @@ app.get('/api/media/:id',async c=>{
     if(!expected||!equal(expected,sig))return c.json({error:'Media unavailable.'},404)
     return storedMedia(c.env.MEDIA,id,'private, max-age=3600',c.req.raw)
   }
-  const attachment=await c.env.DB.prepare('SELECT id FROM users WHERE avatar_media=? OR cover_media=? UNION ALL SELECT id FROM posts WHERE media=? UNION ALL SELECT id FROM comments WHERE media=? LIMIT 1').bind(id,id,id,id).first()
+  const attachment=await c.env.DB.prepare('SELECT id FROM users WHERE avatar_media=? OR cover_media=? UNION ALL SELECT id FROM posts WHERE media=? UNION ALL SELECT id FROM comments WHERE media=? UNION ALL SELECT id FROM peeks WHERE media=? LIMIT 1').bind(id,id,id,id,id).first()
   if(!attachment) return c.json({error:'Image unavailable.'},404)
   return storedMedia(c.env.MEDIA,id,'public, max-age=3600',c.req.raw)
 })
@@ -785,18 +798,18 @@ app.post('/api/people/:id/birthday-wish',async c=>{
   const target=await db.prepare('SELECT id,name,role,username,verified,teacher,dob,avatar_media,cover_media,bio FROM users WHERE id=?').bind(c.req.param('id')).first<PublicAccount>()
   if(!target||target.id===me.id)return c.json({error:'Profile unavailable.'},404)
   const day=birthdayWindow().find(item=>item.md===target.dob?.slice(5)||item.md==='02-28'&&target.dob?.slice(5)==='02-29')
-  if(!target.dob||!day)return c.json({error:'It is not '+target.name.split(' ')[0]+'’s birthday today.'},400)
+  if(!target.dob||!day)return c.json({error:'It is not '+handleOf(target)+'’s birthday today.'},400)
   const input=await readBody(c.req.raw)
-  const body=clean(input?.body,240)||('Happy birthday, '+target.name.split(' ')[0]+'! 🎂🎉')
+  const body=clean(input?.body,240)||('Happy birthday, '+handleOf(target)+'! 🎂🎉')
   const wish=await db.prepare('INSERT INTO birthday_wishes (sender,recipient,year,created,body) VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING').bind(me.id,target.id,day.year,now(),body).run()
-  if(!wish.meta.changes)return c.json({error:'You already wished '+target.name.split(' ')[0]+' a happy birthday.'},409)
+  if(!wish.meta.changes)return c.json({error:'You already wished '+handleOf(target)+' a happy birthday.'},409)
   const [first,second]=[me.id,target.id].sort()
   await db.prepare('INSERT INTO rooms VALUES (?,?,?) ON CONFLICT DO NOTHING').bind(crypto.randomUUID(),first,second).run()
   const room=await db.prepare('SELECT id FROM rooms WHERE first_user=? AND second_user=?').bind(first,second).first<{id:string}>()
   if(!room)return c.json({error:'Could not send your wish.'},500)
   const message={id:crypto.randomUUID(),author:person(me,c.req.url),body}
   await db.prepare('INSERT INTO messages (id,room,author,body,created) VALUES (?,?,?,?,?)').bind(message.id,room.id,me.id,message.body,now()).run()
-  await createNotification(c.env,c.executionCtx,db,target.id,me.id,'birthday',target.id,me.name+' sent you a birthday wish','birthday:'+target.id+':'+day.year)
+  await createNotification(c.env,c.executionCtx,db,target.id,me.id,'birthday',target.id,'sent you a birthday wish','birthday:'+target.id+':'+day.year)
   c.executionCtx.waitUntil(c.env.ROOMS.getByName(room.id).fetch('https://room.internal/notify',{method:'POST',body:JSON.stringify(message)}))
   return c.json({ok:true,room:room.id},201)
 })
@@ -835,7 +848,7 @@ app.get('/api/admin/overview',async c=>{
       (SELECT COUNT(*) FROM reactions WHERE kind='repost') reposts,
       (SELECT COUNT(*) FROM follows) follows,
       (SELECT COUNT(*) FROM messages) messages`).bind(week),
-    db.prepare(`SELECT activity.id,u.name,activity.kind,activity.created,activity.excerpt
+    db.prepare(`SELECT activity.id,COALESCE(u.username,'member_'||substr(u.id,1,8)) name,activity.kind,activity.created,activity.excerpt
       FROM (
         SELECT id,id author,'signup' kind,created,NULL excerpt FROM users WHERE created IS NOT NULL
         UNION ALL SELECT id,author,'post',created,substr(body,1,120) FROM posts
@@ -1307,6 +1320,159 @@ app.post('/api/posts/:id/comments',async c=>{
   })().catch(error=>console.error('comment notifications failed',error)))
   return c.json({id,author:person(author,c.req.url),body,attachment:commentAttachment(attachment,c.req.url),parentId:parentId||undefined,replyTo:parent?.username??undefined,likes:0,liked:false},201)
 })
+// Peek: short vertical videos. Video type and size are checked the same way as post videos (first bytes, 25 MB), and the length limit is
+// 30 seconds, or 60 for verified accounts. The length comes from the client, as it does for posts and stories, so it is a guide, not a guarantee.
+type PeekRow=PublicAccount&{peek_id:string;caption:string;media:string;duration:number;created:number;likes:number;liked:number;comments:number;score?:number}
+const peekView=(r:PeekRow,url:string)=>({id:r.peek_id,author:person(r,url),caption:r.caption,video:mediaUrl(r.media,url),duration:r.duration,createdAt:r.created,time:time(r.created),likes:r.likes,liked:Boolean(r.liked),comments:r.comments})
+const peekColumns=`SELECT ${accountColumns},k.id peek_id,k.caption,k.media,k.duration,k.created,
+  (SELECT COUNT(*) FROM peek_likes l WHERE l.peek_id=k.id) likes,
+  EXISTS(SELECT 1 FROM peek_likes l WHERE l.peek_id=k.id AND l.user_id=?) liked,
+  (SELECT COUNT(*) FROM peek_comments x WHERE x.peek_id=k.id) comments`
+// People you follow, and your own Peeks, get a two day head start over everyone else. After that it is newest first, so the feed is never empty.
+const peekFollowBoost=2*86400000
+const peekDailyLimit=10
+async function loadPeek(db:D1Database,id:string,viewerId:string,url:string){
+  const row=await db.prepare(`${peekColumns} FROM peeks k JOIN users u ON u.id=k.author WHERE k.id=?`).bind(viewerId,id).first<PeekRow>()
+  return row?peekView(row,url):null
+}
+app.get('/api/peeks',async c=>{
+  const me=c.get('user').id
+  const [scoreText,idText]=(c.req.query('before')??'').split(':')
+  const cursorScore=Number(scoreText)
+  const hasCursor=!!scoreText&&!!idText&&Number.isFinite(cursorScore)
+  const limit=Math.min(20,Math.max(1,Math.floor(Number(c.req.query('limit')))||8))
+  const {results}=await c.env.DB.prepare(`${peekColumns},k.score FROM (
+      SELECT q.*,q.created+CASE WHEN q.author=? OR EXISTS(SELECT 1 FROM follows WHERE follower=? AND target=q.author) THEN ${peekFollowBoost} ELSE 0 END score
+      FROM peeks q WHERE NOT EXISTS(SELECT 1 FROM peek_reports r WHERE r.peek_id=q.id AND r.reporter=?)
+    ) k JOIN users u ON u.id=k.author
+    WHERE (?=0 OR k.score<? OR (k.score=? AND k.id<?))
+    ORDER BY k.score DESC,k.id DESC LIMIT ?`).bind(me,me,me,me,Number(hasCursor),hasCursor?cursorScore:0,hasCursor?cursorScore:0,hasCursor?idText:'',limit).all<PeekRow>()
+  const last=results.at(-1)
+  c.header('Cache-Control','private, no-store')
+  return c.json({items:results.map(row=>peekView(row,c.req.url)),next:last&&results.length===limit?last.score+':'+last.peek_id:null})
+})
+app.get('/api/peeks/:id',async c=>{
+  const peek=await loadPeek(c.env.DB,c.req.param('id'),c.get('user').id,c.req.url)
+  if(!peek)return c.json({error:'This Peek is unavailable.'},404)
+  return c.json(peek)
+})
+app.post('/api/peeks',async c=>{
+  const user=c.get('user')
+  if(Number(c.req.header('Content-Length'))>27000000)return c.json({error:'Choose a video under 25 MB.'},413)
+  const form=await c.req.raw.formData().catch(()=>null)
+  const caption=clean(form?.get('caption'),peekCaptionMax)
+  const file:unknown=form?.get('video')
+  if(!(file instanceof File)||!file.type.startsWith('video/'))return c.json({error:'Choose a video for your Peek.'},400)
+  const duration=Number(form?.get('duration')??0)
+  const limit=hasVerifiedBenefits(user)?verifiedPeekVideoLimit:peekVideoLimit
+  if(!Number.isFinite(duration)||duration<=0||duration>limit+.25)return c.json({error:'Peeks can be up to '+limit+' seconds.'},400)
+  const contentType=await avType(file,'video')
+  if(!contentType)return c.json({error:'Choose an MP4, MOV or WebM video under 25 MB.'},400)
+  const recent=await c.env.DB.prepare('SELECT COUNT(*) n FROM peeks WHERE author=? AND created>?').bind(user.id,now()-86400000).first<{n:number}>()
+  if((recent?.n??0)>=peekDailyLimit)return c.json({error:'You can post up to '+peekDailyLimit+' Peeks a day. Try again tomorrow.'},429)
+  const id=crypto.randomUUID()
+  await c.env.MEDIA.put(id,await file.arrayBuffer(),{httpMetadata:{contentType}})
+  try{await c.env.DB.prepare('INSERT INTO peeks (id,author,caption,media,duration,created) VALUES (?,?,?,?,?,?)').bind(id,user.id,caption,id,duration,now()).run()}
+  catch(error){await c.env.MEDIA.delete(id);throw error}
+  c.executionCtx.waitUntil((async()=>{
+    for(const other of await mentionedUsers(c.env.DB,caption,[user.id]))await createNotification(c.env,c.executionCtx,c.env.DB,other,user.id,'comment','peek:'+id,'mentioned you in a Peek','peek:'+id+':mention')
+  })().catch(error=>console.error('peek notifications failed',error)))
+  return c.json(await loadPeek(c.env.DB,id,user.id,c.req.url),201)
+})
+app.delete('/api/peeks/:id',async c=>{
+  const id=c.req.param('id'),user=c.get('user')
+  const peek=await c.env.DB.prepare('SELECT author,media FROM peeks WHERE id=?').bind(id).first<{author:string;media:string}>()
+  if(!peek||(peek.author!==user.id&&!isAdmin(c.env,user)))return c.json({error:'This Peek is unavailable.'},404)
+  await c.env.DB.batch([
+    c.env.DB.prepare('DELETE FROM peek_likes WHERE peek_id=?').bind(id),
+    c.env.DB.prepare('DELETE FROM peek_comments WHERE peek_id=?').bind(id),
+    c.env.DB.prepare('DELETE FROM peek_reports WHERE peek_id=?').bind(id),
+    c.env.DB.prepare('DELETE FROM peeks WHERE id=?').bind(id),
+  ])
+  c.executionCtx.waitUntil(c.env.MEDIA.delete(peek.media).catch(()=>{}))
+  return c.json({ok:true})
+})
+app.put('/api/peeks/:id/like',async c=>{
+  const id=c.req.param('id'),me=c.get('user').id
+  const active=(await readBody(c.req.raw))?.active
+  if(typeof active!=='boolean')return c.json({error:'Choose a reaction state.'},400)
+  const db=c.env.DB
+  const peek=await db.prepare('SELECT author FROM peeks WHERE id=?').bind(id).first<{author:string}>()
+  if(!peek)return c.json({error:'This Peek is unavailable.'},404)
+  const result=await db.prepare(active?'INSERT INTO peek_likes(peek_id,user_id,created) VALUES (?,?,?) ON CONFLICT DO NOTHING':'DELETE FROM peek_likes WHERE peek_id=? AND user_id=?').bind(...active?[id,me,now()]:[id,me]).run()
+  if(active&&result.meta.changes)await createNotification(c.env,c.executionCtx,db,peek.author,me,'reaction','peek:'+id,'liked your Peek','peek:'+id+':like')
+  const count=await db.prepare('SELECT COUNT(*) likes FROM peek_likes WHERE peek_id=?').bind(id).first<{likes:number}>()
+  return c.json({likes:count?.likes??0,liked:active})
+})
+app.put('/api/peeks/:id/comments/:commentId/like',async c=>{
+  const db=c.env.DB,me=c.get('user').id,commentId=c.req.param('commentId')
+  const active=(await readBody(c.req.raw))?.active
+  if(typeof active!=='boolean')return c.json({error:'Choose a reaction state.'},400)
+  const comment=await db.prepare('SELECT id FROM peek_comments WHERE id=? AND peek_id=?').bind(commentId,c.req.param('id')).first()
+  if(!comment)return c.json({error:'This comment is unavailable.'},404)
+  await db.prepare(active?'INSERT INTO peek_comment_likes(comment_id,user_id) VALUES (?,?) ON CONFLICT DO NOTHING':'DELETE FROM peek_comment_likes WHERE comment_id=? AND user_id=?').bind(commentId,me).run()
+  const count=await db.prepare('SELECT COUNT(*) likes FROM peek_comment_likes WHERE comment_id=?').bind(commentId).first<{likes:number}>()
+  return c.json({likes:count?.likes??0,liked:active})
+})
+type PeekCommentRow=PublicAccount&{comment_id:string;body:string;created:number;parent_id:string|null;reply_to:string|null;likes:number;liked:number}
+const peekCommentView=(r:PeekCommentRow,url:string)=>({
+  id:r.comment_id,author:person(r,url),body:r.body,createdAt:r.created,time:time(r.created),
+  parentId:r.parent_id??undefined,replyTo:r.reply_to??undefined,likes:r.likes,liked:Boolean(r.liked)
+})
+app.get('/api/peeks/:id/comments',async c=>{
+  const {results}=await c.env.DB.prepare(`SELECT ${accountColumns},x.id comment_id,x.body,x.created,x.parent_id,
+    COALESCE(target.username,target.name) reply_to,
+    (SELECT COUNT(*) FROM peek_comment_likes l WHERE l.comment_id=x.id) likes,
+    EXISTS(SELECT 1 FROM peek_comment_likes l WHERE l.comment_id=x.id AND l.user_id=?) liked
+    FROM peek_comments x JOIN users u ON u.id=x.author
+    LEFT JOIN peek_comments parent ON parent.id=x.parent_id LEFT JOIN users target ON target.id=parent.author
+    WHERE x.peek_id=? ORDER BY x.created DESC,x.rowid DESC LIMIT 100`).bind(c.get('user').id,c.req.param('id')).all<PeekCommentRow>()
+  return c.json(results.reverse().map(row=>peekCommentView(row,c.req.url)))
+})
+app.post('/api/peeks/:id/comments',async c=>{
+  const id=c.req.param('id'),user=c.get('user'),db=c.env.DB
+  const input=await readBody(c.req.raw),body=clean(input?.body,500)
+  const parentId=clean(input?.parentId,100)
+  if(input?.parentId!==undefined&&!parentId)return c.json({error:'Choose a comment to reply to.'},400)
+  if(!body)return c.json({error:'Write a comment first.'},400)
+  const peek=await db.prepare('SELECT author FROM peeks WHERE id=?').bind(id).first<{author:string}>()
+  if(!peek)return c.json({error:'This Peek is unavailable.'},404)
+  const commentId=crypto.randomUUID(),created=now()
+  const parent=parentId?await db.prepare('SELECT COALESCE(u.username,u.name) handle FROM peek_comments x JOIN users u ON u.id=x.author WHERE x.id=? AND x.peek_id=?').bind(parentId,id).first<{handle:string}>():null
+  if(parentId&&!parent)return c.json({error:'This comment is unavailable.'},404)
+  await db.prepare('INSERT INTO peek_comments(id,peek_id,author,body,created,parent_id) VALUES (?,?,?,?,?,?)').bind(commentId,id,user.id,body,created,parentId||null).run()
+  c.executionCtx.waitUntil((async()=>{
+    await createNotification(c.env,c.executionCtx,db,peek.author,user.id,'comment','peek:'+id,'commented on your Peek','peek:'+id+':comment:'+commentId)
+    for(const other of await mentionedUsers(db,body,[user.id,peek.author]))await createNotification(c.env,c.executionCtx,db,other,user.id,'comment','peek:'+id,'mentioned you in a comment','peek:'+id+':comment:'+commentId)
+  })().catch(error=>console.error('peek comment notifications failed',error)))
+  return c.json(peekCommentView({...user,comment_id:commentId,body,created,parent_id:parentId||null,reply_to:parent?.handle??null,likes:0,liked:0},c.req.url),201)
+})
+app.delete('/api/peeks/:id/comments/:commentId',async c=>{
+  const {id,commentId}=c.req.param(),user=c.get('user')
+  const row=await c.env.DB.prepare('SELECT x.author comment_author,k.author peek_author FROM peek_comments x JOIN peeks k ON k.id=x.peek_id WHERE x.id=? AND x.peek_id=?').bind(commentId,id).first<{comment_author:string;peek_author:string}>()
+  if(!row||(row.comment_author!==user.id&&row.peek_author!==user.id&&!isAdmin(c.env,user)))return c.json({error:'This comment is unavailable.'},404)
+  await c.env.DB.prepare('DELETE FROM peek_comments WHERE id=?').bind(commentId).run()
+  return c.json({ok:true})
+})
+app.post('/api/peeks/:id/report',async c=>{
+  const id=c.req.param('id'),me=c.get('user').id
+  const reason=(await readBody(c.req.raw))?.reason
+  if(typeof reason!=='string'||!(peekReportReasons as readonly string[]).includes(reason))return c.json({error:'Choose a reason for your report.'},400)
+  const peek=await c.env.DB.prepare('SELECT author FROM peeks WHERE id=?').bind(id).first<{author:string}>()
+  if(!peek)return c.json({error:'This Peek is unavailable.'},404)
+  if(peek.author===me)return c.json({error:'You can delete your own Peek instead.'},400)
+  await c.env.DB.prepare('INSERT INTO peek_reports(peek_id,reporter,reason,created) VALUES (?,?,?,?) ON CONFLICT DO NOTHING').bind(id,me,reason,now()).run()
+  return c.json({ok:true})
+})
+// Reported Peeks, most reported first, so an admin can review and delete them.
+app.get('/api/admin/peek-reports',async c=>{
+  if(!isAdmin(c.env,c.get('user')))return c.json({error:'Admin access is required.'},403)
+  const {results}=await c.env.DB.prepare(`SELECT ${accountColumns},k.id peek_id,k.caption,k.media,k.duration,k.created,0 likes,0 liked,0 comments,COUNT(*) reports,
+      group_concat(DISTINCT r.reason) reasons,MAX(r.created) last_reported
+    FROM peek_reports r JOIN peeks k ON k.id=r.peek_id JOIN users u ON u.id=k.author
+    GROUP BY k.id ORDER BY reports DESC,last_reported DESC LIMIT 100`).all<PeekRow&{reports:number;reasons:string;last_reported:number}>()
+  return c.json(results.map(row=>({...peekView(row,c.req.url),reports:row.reports,reasons:row.reasons.split(','),lastReportedAt:row.last_reported})))
+})
 app.get('/api/people',async c=>{
   const user=c.get('user').id
   const q=clean(c.req.query('q'),60).toLowerCase()
@@ -1382,7 +1548,7 @@ app.put('/api/people/:id/follow',async c=>{
   await db.prepare(body.active?'INSERT INTO follows VALUES (?,?) ON CONFLICT DO NOTHING':'DELETE FROM follows WHERE follower=? AND target=?').bind(me,target).run()
   if(body.active){
     const actor=c.get('user')
-    await createNotification(c.env,c.executionCtx,db,target,me,'follow',me,actor.name+' started following you','follow:'+me)
+    await createNotification(c.env,c.executionCtx,db,target,me,'follow',me,'started following you','follow:'+me)
   }
   return c.json({ok:true})
 })
@@ -1472,7 +1638,7 @@ app.post('/api/rooms/:id/streak',async c=>{
   await db.prepare(`INSERT INTO chat_streaks(room,started_by,created,first_sent_at,second_sent_at,expires_at)
     VALUES (?,?,?,?,?,?) ON CONFLICT(room) DO NOTHING`).bind(room,account.id,at,direct?.first_user===account.id?at:null,direct?.first_user===account.id?null:at,at+86400000).run()
   const other=await db.prepare('SELECT CASE WHEN first_user=? THEN second_user ELSE first_user END target FROM rooms WHERE id=?').bind(account.id,room).first<{target:string}>()
-  if(other)await createNotification(c.env,c.executionCtx,db,other.target,account.id,'message',room,account.name+' started a chat streak with you 🔥','streak:'+room)
+  if(other)await createNotification(c.env,c.executionCtx,db,other.target,account.id,'message',room,'started a chat streak with you 🔥','streak:'+room)
   return c.json(await streakView(db,room),201)
 })
 app.post('/api/groups',async c=>{
@@ -1605,7 +1771,7 @@ app.post('/api/rooms/:id/whot',async c=>{
   const version=row.version+1
   const state=JSON.stringify(next)
   const writes=[db.prepare('UPDATE whot_matches SET state=?,version=? WHERE room=? AND id=? AND version=?').bind(state,version,room,row.id,row.version)]
-  const result={id:'whot-result:'+row.id,author:person(account,c.req.url),body:account.name+' won the Whot match.',createdAt:time(now())}
+  const result={id:'whot-result:'+row.id,author:person(account,c.req.url),body:handleOf(account)+' won the Whot match.',createdAt:time(now())}
   if(next.winner!==undefined)writes.push(db.prepare('INSERT OR IGNORE INTO messages (id,room,author,body,created) SELECT ?,?,?,?,? WHERE changes()=1').bind(result.id,room,account.id,result.body,Date.parse(result.createdAt)))
   const [write]=await db.batch(writes)
   if(!write.meta.changes)return c.json({error:'The match changed.'},409)
@@ -1629,7 +1795,7 @@ app.get('/api/rooms/:id/messages',async c=>{
   const messageLimit=paged?31:100
   const callLimit=paged?31:40
   const [messages,calls,reactionRows]=await Promise.all([
-    c.env.DB.prepare('SELECT u.id,u.name,u.role,u.username,u.verified,u.teacher,u.dob,u.avatar_media,u.cover_media,u.bio,m.id note_id,m.body,m.read_at,m.created,m.edited_at,m.media,m.media_kind,m.media_type,m.view_once,m.viewed_at,m.reply_to,rm.body reply_body,rm.media_type reply_media_type,rm.view_once reply_view_once,ru.name reply_author_name FROM messages m JOIN users u ON u.id=m.author LEFT JOIN messages rm ON rm.id=m.reply_to AND rm.room=m.room LEFT JOIN users ru ON ru.id=rm.author WHERE m.room=? AND m.created<? ORDER BY m.created DESC LIMIT ?').bind(room,before,messageLimit).all<NoteRow&ReplyColumns&{read_at:number|null;created:number;media:string|null;media_kind:'image'|'video'|null;media_type:'image'|'video'|'audio'|null;view_once:number;viewed_at:number|null}>(),
+    c.env.DB.prepare('SELECT u.id,u.name,u.role,u.username,u.verified,u.teacher,u.dob,u.avatar_media,u.cover_media,u.bio,m.id note_id,m.body,m.read_at,m.created,m.edited_at,m.media,m.media_kind,m.media_type,m.view_once,m.viewed_at,m.reply_to,rm.body reply_body,rm.media_type reply_media_type,rm.view_once reply_view_once,COALESCE(ru.username,\'member_\'||substr(ru.id,1,8)) reply_author_name FROM messages m JOIN users u ON u.id=m.author LEFT JOIN messages rm ON rm.id=m.reply_to AND rm.room=m.room LEFT JOIN users ru ON ru.id=rm.author WHERE m.room=? AND m.created<? ORDER BY m.created DESC LIMIT ?').bind(room,before,messageLimit).all<NoteRow&ReplyColumns&{read_at:number|null;created:number;media:string|null;media_kind:'image'|'video'|null;media_type:'image'|'video'|'audio'|null;view_once:number;viewed_at:number|null}>(),
     c.env.DB.prepare(`SELECT x.id,x.caller,x.callee,x.video,x.state,x.created,x.expires,x.connected_at,x.ended_at,
       u.name,u.role,u.username,u.verified,u.teacher,u.dob,u.avatar_media,u.cover_media,u.bio
       FROM calls x JOIN users u ON u.id=x.caller WHERE x.room=? AND x.created<? AND (x.state IN ('ended','declined') OR (x.state IN ('offered','ringing') AND x.expires<?))
@@ -1694,7 +1860,7 @@ app.post('/api/rooms/:id/messages',async c=>{
   if(!body&&!file) return c.json({error:'Enter a message or choose view-once media.'},400)
   let reply:MessageReply|undefined
   if(replyTo){
-    const target=await c.env.DB.prepare('SELECT m.id reply_to,m.body reply_body,m.media_type reply_media_type,m.view_once reply_view_once,u.name reply_author_name FROM messages m JOIN users u ON u.id=m.author WHERE m.id=? AND m.room=?').bind(replyTo,room).first<ReplyColumns>()
+    const target=await c.env.DB.prepare('SELECT m.id reply_to,m.body reply_body,m.media_type reply_media_type,m.view_once reply_view_once,COALESCE(u.username,\'member_\'||substr(u.id,1,8)) reply_author_name FROM messages m JOIN users u ON u.id=m.author WHERE m.id=? AND m.room=?').bind(replyTo,room).first<ReplyColumns>()
     if(!target)return c.json({error:'The message you are replying to is unavailable.'},404)
     reply=replyView(target)
   }
@@ -1722,7 +1888,7 @@ app.post('/api/rooms/:room/messages/:id/saved',async c=>{
   if(!await member(db,room,account.id))return c.json({error:'Conversation unavailable.'},404)
   const media=await db.prepare('SELECT author,media_type,media_kind FROM messages WHERE id=? AND room=? AND media IS NOT NULL AND view_once=0').bind(id,room).first<{author:string;media_type:string|null;media_kind:string|null}>()
   if(!media||media.author===account.id)return c.json({error:'Media unavailable.'},404)
-  await createNotification(c.env,c.executionCtx,db,media.author,account.id,'message',room,account.name+' saved your '+(media.media_type??media.media_kind??'media'),'saved:'+id+':'+account.id)
+  await createNotification(c.env,c.executionCtx,db,media.author,account.id,'message',room,'saved your '+(media.media_type??media.media_kind??'media'),'saved:'+id+':'+account.id)
   return c.json({ok:true})
 })
 app.post('/api/rooms/:room/messages/:id/open-once',async c=>{
@@ -1861,7 +2027,8 @@ app.get('/api/rooms/:id/socket',async c=>{
   if(!await member(c.env.DB,room,user)) return c.json({error:'Conversation unavailable.'},404)
   if(c.req.header('Upgrade')?.toLowerCase()!=='websocket') return c.json({error:'This only works inside the app. Open dameen and try again.'},426)
   const origin=c.req.header('Origin')
-  if(origin&&!allowedOrigins(c.env).includes(origin)) return c.json({error:'That request couldn’t be completed. Refresh the page and try again.'},403)
+  // Phone apps (React Native) fill in the Origin header with the API's own address, so that address is allowed along with the websites. Entry still needs a one-time ticket.
+  if(origin&&origin!==new URL(c.req.url).origin&&!allowedOrigins(c.env).includes(origin)) return c.json({error:'That request couldn’t be completed. Refresh the page and try again.'},403)
   await touchPresence(c.env.DB,user,true)
   return c.env.ROOMS.getByName(room).fetch('https://room.internal/socket',{headers:{Upgrade:'websocket','X-Room-User':user}})
 })
@@ -1960,6 +2127,8 @@ app.onError((error,c)=>{
   return c.json({error:'Something went wrong on our side. Please try again in a moment.'},500)
 })
 export class ChatRoom extends DurableObject<Env>{
+  // What each socket last sent as a typing hint, so a client that repeats one state in a flood is ignored. It resets if the room sleeps, which is harmless.
+  private lastTyping=new WeakMap<WebSocket,{state:string;at:number}>()
   private async setPresence(user:string,online:boolean){await touchPresence(this.env.DB,user,online)}
   async fetch(request:Request){
     if(new URL(request.url).pathname==='/notify'&&request.method==='POST'){
@@ -1977,9 +2146,25 @@ export class ChatRoom extends DurableObject<Env>{
     if(typeof message!=='string'||message.length>40000)return
     const [user]=this.ctx.getTags(sender)
     if(!user)return
-    void this.setPresence(user,true)
     let envelope
     try{envelope=JSON.parse(message)}catch{return}
+    if(envelope?.type==='typing'){
+      // Typing and recording hints go to the other people in the room only. They are not saved, and they skip the presence write that every other message makes.
+      const state=envelope.state
+      if(state!=='typing'&&state!=='recording'&&state!=='idle')return
+      const now=Date.now()
+      // Only a repeat of the same state is held back, so going from typing to recording (or to idle) is never delayed.
+      const previous=this.lastTyping.get(sender)
+      if(state!=='idle'&&previous&&previous.state===state&&now-previous.at<1000)return
+      this.lastTyping.set(sender,{state,at:now})
+      const payload=JSON.stringify({type:'typing',user,state})
+      for(const peer of this.ctx.getWebSockets()){
+        if(peer===sender||peer.readyState!==WebSocket.OPEN||this.ctx.getTags(peer).includes(user))continue
+        try{peer.send(payload)}catch{/* A peer can disconnect during delivery. */}
+      }
+      return
+    }
+    void this.setPresence(user,true)
     if(envelope?.type==='presence')return
     if(envelope?.type!=='call')return
     const signal=readCallSignal(envelope.signal)

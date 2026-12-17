@@ -6,6 +6,7 @@ import {vapidBytes} from '@dameeland/core'
 import '@fontsource-variable/plus-jakarta-sans'
 import './shell.css'
 import './interactions.css'
+import {WebAds} from './ads'
 
 const params=new URLSearchParams(location.search)
 const offline=location.protocol==='file:'||document.documentElement.dataset.preview==='true'
@@ -76,18 +77,22 @@ const pickMedia=(comment=false,capture=false)=>{
   return new Promise<{name:string;uri:string;data:File;kind?:'image'|'video';duration?:number}|null>((resolve,reject)=>{
     input.oncancel=()=>resolve(null)
     input.onchange=async()=>{
-      const original=input.files?.[0]
-      if(!original){resolve(null);return}
-      const kind=original.type.startsWith('video/')?'video':'image'
-      let duration:number|undefined
-      if(kind==='video')duration=await videoDuration(original).catch(error=>{reject(error);return undefined})
-      if(kind==='video'&&duration===undefined)return
-      const file=kind==='image'&&!comment?await compressImage(original):kind==='video'?await compressVideo(original,duration!):original
-      if(file.size>(kind==='video'?25:5)*1024*1024){reject(new Error('This file could not be compressed enough. Try a shorter video or a different image.'));return}
-      const reader=new FileReader()
-      reader.onerror=()=>reject(new Error('Couldn’t open this image.'))
-      reader.onload=()=>resolve({name:file.name,uri:String(reader.result),data:file,kind,duration})
-      reader.readAsDataURL(file)
+      // Anything thrown in here must reject the promise. Left unhandled, the caller waits forever and the screen stays on "Updating…".
+      try{
+        const original=input.files?.[0]
+        if(!original){resolve(null);return}
+        const kind=original.type.startsWith('video/')?'video':'image'
+        let duration:number|undefined
+        if(kind==='video')duration=await videoDuration(original).catch(error=>{reject(error);return undefined})
+        if(kind==='video'&&duration===undefined)return
+        // If the browser can't decode the picture to shrink it, send the original. The size check below and the server still validate it.
+        const file=kind==='image'&&!comment?await compressImage(original).catch(()=>original):kind==='video'?await compressVideo(original,duration!):original
+        if(file.size>(kind==='video'?25:5)*1024*1024){reject(new Error('This file could not be compressed enough. Try a shorter video or a different image.'));return}
+        const reader=new FileReader()
+        reader.onerror=()=>reject(new Error('Couldn’t open this image.'))
+        reader.onload=()=>resolve({name:file.name,uri:String(reader.result),data:file,kind,duration})
+        reader.readAsDataURL(file)
+      }catch(error){reject(error instanceof Error?error:new Error('Couldn’t open this file. Try a different one.'))}
     }
     input.click()
   })
@@ -171,5 +176,5 @@ const dismissBoot=()=>{
   boot.classList.add('ready')
   window.setTimeout(()=>boot.remove(),380)
 }
-createRoot(document.getElementById('dameen-app')!).render(<App demo={demo} phone={phone} base={apiBase} renderIcon={HugeiconsIcon} initialTheme={initialTheme} font={font} loadToken={loadToken} saveToken={saveToken} openGoogle={openGoogle} pickMedia={()=>pickMedia()} pickCamera={()=>pickMedia(false,true)} pickCommentMedia={()=>pickMedia(true)} voiceRecorder={voice} saveMedia={saveMedia} share={share} requestNotifications={requestNotifications} getNotificationDevice={getNotificationDevice} notifyDevice={notifyDevice} onReady={dismissBoot}/>)
+createRoot(document.getElementById('dameen-app')!).render(<App demo={demo} renderAd={WebAds} phone={phone} base={apiBase} renderIcon={HugeiconsIcon} initialTheme={initialTheme} font={font} loadToken={loadToken} saveToken={saveToken} openGoogle={openGoogle} pickMedia={()=>pickMedia()} pickCamera={()=>pickMedia(false,true)} pickCommentMedia={()=>pickMedia(true)} voiceRecorder={voice} saveMedia={saveMedia} share={share} requestNotifications={requestNotifications} getNotificationDevice={getNotificationDevice} notifyDevice={notifyDevice} onReady={dismissBoot}/>)
 

@@ -87,7 +87,7 @@ function Runner({questions,onFinish,onRestart,results}:{questions:RunnerQuestion
   </View>
 }
 
-export function Learning({featured,done,onLesson,onPractice,onTimer,onProgress}:{featured:Lesson;done:string[];onLesson:(id:string)=>void;onPractice:(topic:PracticeTopic)=>void;onTimer:()=>void;onProgress:()=>void}){
+export function Learning({featured,done,onLesson,onPractice,onTimer,onProgress,play}:{featured:Lesson;done:string[];onLesson:(id:string)=>void;onPractice:(topic:PracticeTopic)=>void;onTimer:()=>void;onProgress:()=>void;play?:React.ReactNode}){
   const {theme}=useDesign()
   const [open,setOpen]=useState<Subject|null>(null)
   return <View style={stack}>
@@ -106,6 +106,8 @@ export function Learning({featured,done,onLesson,onPractice,onTimer,onProgress}:
       <Button label="Study timer" leading="bolt" variant="secondary" onPress={onTimer}/>
       <Button label="Progress" leading="check" variant="secondary" onPress={onProgress}/>
     </View>
+    {/* Games and quizzes live here, above the subject list, which grows as subjects are added. */}
+    {play}
     {subjects.map(subject=>{
       const subjectLessons=lessonsFor(subject)
       const complete=subjectLessons.filter(lesson=>done.includes(lesson.id)).length

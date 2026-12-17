@@ -197,7 +197,8 @@ test('chat WebSockets allow both production sites and native clients',async()=>{
   const room=await request('/rooms',{token:ada.token,method:'POST',body:{target:tobi.user.id}})
   const path='/rooms/'+room.id+'/socket'
   await assert.rejects(openSocket(path,tobi.token,'https://untrusted.example'),/handshake failed/)
-  for(const origin of ['https://dameen.app','https://dameeland.pages.dev',undefined]){
+  // Phone apps send the API's own address as their Origin.
+  for(const origin of ['https://dameen.app','https://dameeland.pages.dev',undefined,base]){
     const socket=await openSocket(path,tobi.token,origin)
     socket.close()
   }
@@ -211,6 +212,34 @@ test('chat WebSockets allow both production sites and native clients',async()=>{
   const outsider=await create('Out Sider')
   await request(path+'-ticket',{token:outsider.token,method:'POST',status:404})
   await request(path+'-ticket',{method:'POST',status:401})
+})
+test('typing hints reach the other person in the room, never echo back, and ignore unknown states',async()=>{
+  const ada=await create('Ada Typist')
+  const tobi=await create('Tobi Typist')
+  const room=await request('/rooms',{token:ada.token,method:'POST',body:{target:tobi.user.id}})
+  const path='/rooms/'+room.id+'/socket'
+  const sender=await openSocket(path,ada.token)
+  const listener=await openSocket(path,tobi.token)
+  const echoes=[]
+  sender.addEventListener('message',event=>echoes.push(event.data))
+  let heard=oneMessage(listener)
+  sender.send(JSON.stringify({type:'typing',state:'shouting'}))
+  sender.send(JSON.stringify({type:'typing',state:'typing'}))
+  assert.deepEqual(await heard,{type:'typing',user:ada.user.id,state:'typing'})
+  // Stopping is never held back, even right after the previous hint.
+  heard=oneMessage(listener)
+  sender.send(JSON.stringify({type:'typing',state:'idle'}))
+  assert.deepEqual(await heard,{type:'typing',user:ada.user.id,state:'idle'})
+  // Switching straight from typing to recording is not held back either.
+  heard=oneMessage(listener)
+  sender.send(JSON.stringify({type:'typing',state:'typing'}))
+  assert.deepEqual(await heard,{type:'typing',user:ada.user.id,state:'typing'})
+  heard=oneMessage(listener)
+  sender.send(JSON.stringify({type:'typing',state:'recording'}))
+  assert.deepEqual(await heard,{type:'typing',user:ada.user.id,state:'recording'})
+  assert.deepEqual(echoes,[])
+  sender.close()
+  listener.close()
 })
 test('message read receipts and call invitations work outside an open chat',async()=>{
   const caller=await create('Call Sender')
@@ -523,6 +552,13 @@ test('local Worker persists accounts, social activity, media, and private realti
   await request(roomPath+'/messages',{token:ada.token,method:'POST',form:avForm('video',Buffer.from('ID3'+'x'.repeat(30)),'video/mp4','x.mp4'),status:400})
   const sentVideo=await request(roomPath+'/messages',{token:ada.token,method:'POST',form:avForm('video',mp4,'video/x-made-up','clip.mp4'),status:201})
   assert.equal((await fetch(sentVideo.chatMedia.url)).headers.get('Content-Type'),'video/mp4')
+  // Browsers always ask for video with a Range header and reject the reply if Content-Range is malformed, so check each range form.
+  for(const [asked,expected,length] of [['bytes=0-9','bytes 0-9/'+mp4.length,10],['bytes=0-','bytes 0-'+(mp4.length-1)+'/'+mp4.length,mp4.length],['bytes=10-','bytes 10-'+(mp4.length-1)+'/'+mp4.length,mp4.length-10],['bytes=-5','bytes '+(mp4.length-5)+'-'+(mp4.length-1)+'/'+mp4.length,5]]){
+    const ranged=await fetch(sentVideo.chatMedia.url,{headers:{Range:asked}})
+    assert.equal(ranged.status,206,asked)
+    assert.equal(ranged.headers.get('Content-Range'),expected,asked)
+    assert.equal((await ranged.arrayBuffer()).byteLength,length,asked)
+  }
   const sentVoice=await request(roomPath+'/messages',{token:ada.token,method:'POST',form:avForm('audio',Buffer.from([0x1a,0x45,0xdf,0xa3,...Buffer.alloc(24)]),'audio/webm;codecs=opus','voice.webm'),status:201})
   assert.equal((await fetch(sentVoice.chatMedia.url)).headers.get('Content-Type'),'audio/webm')
   const caller=await openSocket(roomPath+'/socket',ada.token)
